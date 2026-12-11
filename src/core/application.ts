@@ -4,6 +4,7 @@ import { IntelligenceCoordinator, type AnalysisRun, type DataSnapshot } from './
 import { mergeConfig, type ApexConfig } from './configuration';
 import { logger } from './logging';
 import type { AssetInfo, NewsItem, PriceSeries } from './types';
+import { economicAsOf } from '../data/point-in-time';
 import type { ApexStore, SavedReport } from '../data/database';
 import { importText, type ImportOptions, type ImportResult, type DatasetMeta } from '../data/import-manager';
 import { generateDemoDataset } from '../data/datasets/synthetic-demo';
@@ -13,6 +14,24 @@ import { newsEngine, buildStories, type StoryProfile } from '../engines/news';
 import { sentimentEngine } from '../engines/sentiment';
 import { riskEngine } from '../engines/risk';
 import { createDecisionEngine } from '../engines/decision';
+import {
+  economicEngine,
+  indicatorStates,
+  classifyRegime,
+  policyState,
+  regimeHistory,
+  regimePerformance,
+  releaseCalendar,
+  assetSensitivities,
+  type IndicatorState,
+  type RegimeAssessment,
+  type PolicyState,
+  type RegimePoint,
+  type CalendarEntry,
+  type Sensitivity,
+  type RegimePerformanceSummary,
+} from '../engines/economic';
+import { fundamentalEngine } from '../engines/fundamental';
 import { DAY_MS } from '../utils/time';
 import { uid } from '../utils/ids';
 
@@ -22,6 +41,19 @@ export interface AppEvents extends Record<string, unknown> {
   'symbol:changed': { symbol: string };
   'config:changed': ApexConfig;
   notify: { level: 'info' | 'warning' | 'error'; message: string };
+}
+
+/** Everything the Economic Center shows, computed point-in-time at the app's as-of date. */
+export interface MacroOverview {
+  asOf: number;
+  indicators: IndicatorState[];
+  regime: RegimeAssessment;
+  policy: PolicyState;
+  history: RegimePoint[];
+  calendar: CalendarEntry[];
+  /** Release-day sensitivities per symbol. */
+  sensitivities: Map<string, Sensitivity[]>;
+  regimePerformance: Map<string, RegimePerformanceSummary | null>;
 }
 
 /** End of the UTC day containing t. */
@@ -34,7 +66,8 @@ export class ApexApplication {
   config: ApexConfig = mergeConfig(undefined);
   datasets: DatasetMeta[] = [];
   reports: SavedReport[] = [];
-  private snapshot: DataSnapshot = { prices: new Map(), news: [], assets: new Map(), version: 0 };
+  private snapshot: DataSnapshot = { prices: new Map(), news: [], assets: new Map(), economic: [], fundamentals: [], version: 0 };
+  private macroCache: { key: string; value: MacroOverview } | null = null;
   /** Fixed as-of time, or null to follow the latest available data. */
   private fixedAsOf: number | null = null;
   symbol: string | null = null;
@@ -53,6 +86,8 @@ export class ApexApplication {
     this.registry.register(newsEngine);
     this.registry.register(sentimentEngine);
     this.registry.register(riskEngine);
+    this.registry.register(economicEngine);
+    this.registry.register(fundamentalEngine);
     this.registry.register(createDecisionEngine(this.config.decision));
   }
 
@@ -66,10 +101,12 @@ export class ApexApplication {
   }
 
   async reload(): Promise<void> {
-    const [prices, news, assets, datasets, reports] = await Promise.all([
+    const [prices, news, assets, economic, fundamentals, datasets, reports] = await Promise.all([
       this.store.getAllPrices(),
       this.store.getAllNews(),
       this.store.getAllAssets(),
+      this.store.getAllEconomic(),
+      this.store.getAllFundamentals(),
       this.store.listDatasets(),
       this.store.listReports(),
     ]);
@@ -77,8 +114,11 @@ export class ApexApplication {
       prices: new Map(prices.map((p) => [p.symbol, p])),
       news: news.sort((a, b) => a.publishedAt - b.publishedAt),
       assets: new Map(assets.map((a) => [a.symbol, a])),
+      economic: economic.sort((a, b) => a.id.localeCompare(b.id)),
+      fundamentals: fundamentals.sort((a, b) => a.symbol.localeCompare(b.symbol) || a.periodEnd - b.periodEnd || a.filedAt - b.filedAt),
       version: this.snapshot.version + 1,
     };
+    this.macroCache = null;
     this.datasets = datasets.sort((a, b) => b.importedAt - a.importedAt);
     this.reports = reports.sort((a, b) => b.createdAt - a.createdAt);
     if (!this.symbol || !this.snapshot.prices.has(this.symbol)) this.symbol = this.defaultSymbol();
@@ -98,7 +138,12 @@ export class ApexApplication {
   }
 
   get usesSyntheticData(): boolean {
-    return [...this.snapshot.prices.values()].some((p) => p.provenance.synthetic) || this.snapshot.news.some((n) => n.provenance.synthetic);
+    return (
+      [...this.snapshot.prices.values()].some((p) => p.provenance.synthetic) ||
+      this.snapshot.news.some((n) => n.provenance.synthetic) ||
+      this.snapshot.economic.some((e) => e.provenance.synthetic) ||
+      this.snapshot.fundamentals.some((f) => f.provenance.synthetic)
+    );
   }
 
   /** Latest bar timestamp across all series. */
@@ -162,6 +207,39 @@ export class ApexApplication {
     return analyseMarket(universe, this.snapshot.assets, asOf);
   }
 
+  /** Macro picture at the as-of date (cached per data version and as-of). */
+  macroOverview(): MacroOverview | null {
+    if (!this.snapshot.economic.length) return null;
+    const asOf = this.asOf;
+    const key = `${this.snapshot.version}|${asOf}`;
+    if (this.macroCache?.key === key) return this.macroCache.value;
+    const economic = economicAsOf(this.snapshot.economic, asOf);
+    const indicators = indicatorStates(economic, asOf);
+    const regime = classifyRegime(indicators);
+    const earliestBar = this.earliestDataTime ?? asOf;
+    const earliestRelease = Math.min(...economic.map((s) => s.observations[0]?.releasedAt ?? asOf));
+    const history = regimeHistory(economic, Math.max(earliestRelease, earliestBar - 365 * DAY_MS), asOf);
+    const sensitivities = new Map<string, Sensitivity[]>();
+    const perf = new Map<string, RegimePerformanceSummary | null>();
+    for (const [sym, p] of this.snapshot.prices) {
+      const bars = p.bars.filter((b) => b.t <= asOf);
+      sensitivities.set(sym, assetSensitivities(bars, economic));
+      perf.set(sym, regimePerformance(bars, history, regime.regime));
+    }
+    const value: MacroOverview = {
+      asOf,
+      indicators,
+      regime,
+      policy: policyState(indicators),
+      history,
+      calendar: releaseCalendar(economic, indicators, asOf, 45),
+      sensitivities,
+      regimePerformance: perf,
+    };
+    this.macroCache = { key, value };
+    return value;
+  }
+
   stories(lookbackDays = this.config.newsLookbackDays): StoryProfile[] {
     return buildStories(this.snapshot.news, this.snapshot.assets.values(), this.asOf, lookbackDays);
   }
@@ -174,6 +252,12 @@ export class ApexApplication {
       if (existing.length) result.report.issues.unshift({ severity: 'warning', message: `Replaced existing price history for ${existing.join(', ')}.` });
       await this.store.putPrices(result.series);
     } else if (result.kind === 'news') await this.store.putNews(result.items);
+    else if (result.kind === 'economic') {
+      const existing = result.series.filter((s) => this.snapshot.economic.some((e) => e.id === s.id)).map((s) => s.id);
+      if (existing.length) result.report.issues.unshift({ severity: 'warning', message: `Replaced existing economic series ${existing.join(', ')} (one series per indicator code).` });
+      await this.store.putEconomic(result.series);
+    }
+    else if (result.kind === 'fundamentals') await this.store.putFundamentals(result.statements);
     else await this.store.putAssets(result.assets);
     await this.store.putDataset(result.meta);
     logger.info('data', `imported ${result.meta.name}: ${result.meta.recordCount} ${result.kind} records`);
@@ -186,6 +270,8 @@ export class ApexApplication {
     await this.store.putPrices(demo.series);
     await this.store.putNews(demo.news);
     await this.store.putAssets(demo.assets);
+    await this.store.putEconomic(demo.economic);
+    await this.store.putFundamentals(demo.fundamentals);
     for (const m of demo.meta) await this.store.putDataset(m);
     logger.info('data', 'loaded synthetic demo dataset');
     await this.reload();

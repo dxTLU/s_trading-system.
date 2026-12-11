@@ -44,6 +44,7 @@ export function reportToMarkdown(r: DecisionReport): string {
   lines.push('## Limitations');
   for (const l of r.limitations) lines.push(`- ${l.severity.toUpperCase()} [${l.engine}] ${l.message}`);
   for (const m of r.missing) lines.push(`- MISSING: ${m}`);
+  for (const m of r.notBuilt ?? []) lines.push(`- NOT BUILT: ${m}`);
   lines.push('');
   lines.push('## Model reliability');
   lines.push(r.modelReliability);

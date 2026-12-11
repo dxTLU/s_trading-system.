@@ -16,12 +16,14 @@ APEX is organised in five layers. Each analytical engine is an independent, pure
 File (CSV/JSON) ─► import-manager ─► validation ─► normalisation ─► IndexedDB (ApexStore)
                                                                        │
                                      ApexApplication.reload() ◄────────┘
-                                                │  DataSnapshot (prices, news, assets, version)
+                                                │  DataSnapshot (prices, news, assets, economic, fundamentals, version)
                                                 ▼
             IntelligenceCoordinator.analyse(symbol, asOf)
-              1. buildContext(): filter every series and news item to ≤ asOf
+              1. buildContext(): bars and news ≤ asOf, economic observations with releasedAt ≤ asOf,
+                 statements with filedAt ≤ asOf
               2. run engines in dependency order:
-                   market, technical, news, risk ─► sentiment (needs news) ─► decision (needs all)
+                   market, technical, news, risk, economic, fundamental
+                     ─► sentiment (needs news) ─► decision (needs all)
               3. drop any evidence with observedAt > asOf (and record a critical limitation)
               4. cache by (data version, symbol, asOf)
                                                 ▼
@@ -55,11 +57,16 @@ Engine errors are isolated. A failing engine produces an `error` result, and the
 - A daily bar stamped at 00:00 UTC on day D counts as known at the **end** of D. The as-of control therefore uses the end of the selected UTC day.
 - Indicators are causal: values at index *i* use data ≤ *i* only. A swing high or low needs `lookback` later bars to confirm it, so the most recent bars can never be swing points. Tests check prefix invariance.
 - News is filtered by `publishedAt ≤ asOf`, and story freshness is measured relative to `asOf`.
+- Economic data is keyed by **release time**, not reference period. Revisions are separate vintages, each visible only after its own release (`src/data/point-in-time.ts`). Regime history labels each month with data released before that month began.
+- Financial statements are keyed by **filing time**. A restatement replaces the original only from its filing date. Valuation uses the last close at or before `asOf`.
+- Missing release or filing dates are estimated conservatively at import and flagged on the record, the engine result and the UI.
 - The coordinator verifies `evidence.observedAt ≤ asOf` and strips any violation.
 
 ## Storage
 
-`ApexStore` has two implementations: `IndexedDbStore` (the browser) and `MemoryStore` (tests, and a fallback when IndexedDB is unavailable). Records keep their `provenance.datasetId`, so deleting a dataset cascades to its prices, news and assets.
+`ApexStore` has two implementations: `IndexedDbStore` (the browser) and `MemoryStore` (tests, and a fallback when IndexedDB is unavailable). Object stores: `datasets`, `prices`, `news`, `assets`, `economic`, `fundamentals`, `settings`, `reports` (schema version 2). Records keep their `provenance.datasetId`, so deleting a dataset cascades to all of its records.
+
+`ApexApplication.macroOverview()` computes the Economic Center view (indicators, regime, history, calendar, per-asset sensitivities) once per data version and as-of date and caches it.
 
 ## Extending APEX with a new engine
 

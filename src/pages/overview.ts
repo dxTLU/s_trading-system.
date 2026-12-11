@@ -26,6 +26,7 @@ export const overviewPage: Page = {
     const bench = ov.benchmark ? ov.snapshots.find((s) => s.symbol === ov.benchmark) : undefined;
     const watch = app.config.watchlist.length ? app.config.watchlist : ov.snapshots.slice(0, 8).map((s) => s.symbol);
     const stories = app.stories().slice(0, 10);
+    const macro = app.macroOverview();
 
     const regime = panel(
       'Market regime',
@@ -36,7 +37,8 @@ export const overviewPage: Page = {
          ${stat('Breadth >SMA200', fmtPct(ov.breadth200, 0, false))}
          ${stat('Avg correlation (63d)', fmtNum(ov.averageCorrelation, 2), ov.averageCorrelation > 0.6 ? 'warn' : '')}
          ${stat('Assets', String(ov.snapshots.length))}
-       </div>`,
+       </div>
+       ${macro ? `<p class="small">Macro (Economic Intelligence): <b>${esc(macro.regime.label)}</b>, ${esc(macro.regime.confidence)} confidence${macro.policy.rate !== null ? ` · policy rate ${macro.policy.rate.toFixed(2)}% (${esc(macro.policy.stance)})` : ''} · <a data-go="economic">Economic Center →</a></p>` : ''}`,
       { subtitle: `as of ${formatDate(app.asOf)}` },
     );
 

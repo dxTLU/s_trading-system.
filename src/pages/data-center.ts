@@ -23,6 +23,17 @@ const TEMPLATES: Record<string, string> = {
     ['symbol', 'name', 'asset_class', 'sector', 'industry', 'aliases'],
     ['XYZ', 'XYZ Corporation', 'equity', 'Technology', 'Software', 'XYZ Corp;XYZ'],
   ]),
+  'apex-economic-template.csv': toCsv([
+    ['indicator', 'period', 'released_at', 'value', 'consensus', 'unit', 'frequency', 'region'],
+    ['CPI_YOY', '2024-01-01', '2024-02-13T13:30:00Z', '3.1', '2.9', '%', 'monthly', 'Example economy'],
+    ['CPI_YOY', '2024-02-01', '2024-03-12T12:30:00Z', '3.2', '3.1', '%', 'monthly', 'Example economy'],
+    ['GDP_QOQ_SAAR', '2024-01-01', '2024-04-25T12:30:00Z', '1.6', '2.5', '%', 'quarterly', 'Example economy'],
+    ['GDP_QOQ_SAAR', '2024-01-01', '2024-05-30T12:30:00Z', '1.3', '', '%', 'quarterly', 'Example economy'],
+  ]),
+  'apex-fundamentals-template.csv': toCsv([
+    ['symbol', 'fiscal_period', 'period_type', 'period_end', 'filed_at', 'currency', 'revenue', 'gross_profit', 'operating_income', 'pretax_income', 'income_tax', 'net_income', 'eps', 'interest_expense', 'operating_cash_flow', 'capex', 'dividends_paid', 'total_assets', 'total_liabilities', 'total_equity', 'cash', 'total_debt', 'current_assets', 'current_liabilities', 'shares_outstanding'],
+    ['XYZ', '2024-Q1', 'quarter', '2024-03-31', '2024-04-25T20:05:00Z', 'USD', '1250', '640', '310', '298', '60', '238', '1.19', '18', '340', '90', '40', '5200', '2600', '2600', '900', '1100', '1800', '950', '200'],
+  ]),
 };
 
 function reportHtml(entry: (typeof lastImports)[number]): string {
@@ -60,7 +71,8 @@ export const dataCenterPage: Page = {
           'Import data',
           `<div class="dropzone" id="drop">
              <p><b>Drop CSV or JSON files here</b> or <label class="link"><input type="file" id="file" multiple accept=".csv,.json,.txt,.tsv" hidden>browse</label></p>
-             <p class="small muted">The dataset type is detected from its columns: <b>prices</b> (date + close, optional open/high/low/volume/adj_close/symbol), <b>news</b> (published_at + headline, optional source/body/symbols/url), <b>assets</b> (symbol + name, optional asset_class/sector/industry/aliases).</p>
+             <p class="small muted">The dataset type is detected from its columns: <b>prices</b> (date + close, optional open/high/low/volume/adj_close/symbol), <b>news</b> (published_at + headline, optional source/body/symbols/url), <b>assets</b> (symbol + name, optional asset_class/sector/industry/aliases), <b>economic</b> (indicator + value + period and/or released_at, optional consensus/unit/frequency — one row per release; a revised value is a new row with a later released_at), <b>fundamentals</b> (symbol + period_end + revenue/net_income/total_assets, plus filed_at and other statement lines; a restatement is a new row with a later filed_at).</p>
+             <p class="small muted">Point-in-time: economic values are used only after <code>released_at</code> and statements only after <code>filed_at</code>. When those are missing APEX estimates a conservative date and flags it.</p>
            </div>
            <div class="toolbar">
              <label>Symbol for price files without a symbol column <input class="input sm" id="opt-sym" value="${esc(opts.symbol)}" placeholder="e.g. XYZ"></label>
@@ -74,7 +86,7 @@ export const dataCenterPage: Page = {
       <div class="stack">
         ${panel(
           'Synthetic demo',
-          `<p>A deterministic, fictional market (10 assets, ~3 years, multi-outlet news with duplicates and mixed-signal headlines) for exploring APEX. It is labelled <b>SYNTHETIC</b> everywhere it appears.</p>
+          `<p>A deterministic, fictional market (10 assets, ~3 years, multi-outlet news with duplicates and mixed-signal headlines, a fictional economy with 11 macro series, consensus forecasts and revisions, and quarterly filings for 7 fictional companies including a restatement) for exploring APEX. It is labelled <b>SYNTHETIC</b> everywhere it appears.</p>
            <div class="row gap">${hasDemo ? '<button class="btn danger" data-act="del-demo">Remove demo data</button>' : '<button class="btn primary" data-act="demo">Load synthetic demo</button>'}</div>`,
         )}
         ${panel('Templates', `<ul class="plain">${Object.keys(TEMPLATES).map((f) => `<li><a class="link" data-tpl="${f}">${f}</a></li>`).join('')}</ul><p class="small muted">Dates: YYYY-MM-DD or ISO-8601; times without a zone are read as UTC.</p>`)}
@@ -84,6 +96,8 @@ export const dataCenterPage: Page = {
            <tr><th>Price series</th><td>${prices.length} (${fmtCompact(totalBars)} bars)</td></tr>
            <tr><th>News items</th><td>${app.data.news.length}</td></tr>
            <tr><th>Assets</th><td>${app.data.assets.size}</td></tr>
+           <tr><th>Economic series</th><td>${app.data.economic.length} (${fmtCompact(app.data.economic.reduce((n, s) => n + s.observations.length, 0))} observations)</td></tr>
+           <tr><th>Financial statements</th><td>${app.data.fundamentals.length} (${new Set(app.data.fundamentals.map((f) => f.symbol)).size} companies)</td></tr>
            <tr><th>Saved reports</th><td>${app.reports.length}</td></tr></table>
            <p class="small muted">Nothing is uploaded anywhere. Data is private to this browser profile and is not shared between users or devices.</p>
            <button class="btn danger" data-act="clear">Erase all local data</button>`,

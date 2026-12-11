@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import 'fake-indexeddb/auto';
 import { parseCsv, parseCsvObjects } from '../../src/data/csv';
 import { importText, ImportError } from '../../src/data/import-manager';
-import { parseTimestamp } from '../../src/utils/time';
+import { parseTimestamp, DAY_MS } from '../../src/utils/time';
 import { IndexedDbStore, MemoryStore } from '../../src/data/database';
 import { generateDemoDataset } from '../../src/data/datasets/synthetic-demo';
 
@@ -101,14 +101,21 @@ describe('storage', () => {
       await store.putPrices(demo.series);
       await store.putNews(demo.news);
       await store.putAssets(demo.assets);
+      await store.putEconomic(demo.economic);
+      await store.putFundamentals(demo.fundamentals);
       await store.putDataset(demo.meta[0]!);
       await store.putSetting('k', { a: 1 });
       expect((await store.getAllPrices()).length).toBe(10);
       expect((await store.getAllNews()).length).toBe(demo.news.length);
+      const byId = (x: { id: string }, y: { id: string }) => x.id.localeCompare(y.id);
+      expect((await store.getAllEconomic()).sort(byId)).toEqual([...demo.economic].sort(byId));
+      expect((await store.getAllFundamentals()).length).toBe(demo.fundamentals.length);
       expect(await store.getSetting('k')).toEqual({ a: 1 });
       await store.deleteDataset(demo.meta[0]!.id);
       expect(await store.getAllPrices()).toHaveLength(0);
       expect(await store.getAllNews()).toHaveLength(0);
+      expect(await store.getAllEconomic()).toHaveLength(0);
+      expect(await store.getAllFundamentals()).toHaveLength(0);
       expect(await store.listDatasets()).toHaveLength(0);
       expect(await store.getSetting('k')).toEqual({ a: 1 });
     });
@@ -128,5 +135,27 @@ describe('synthetic demo data', () => {
       }
     }
     expect(a.news.every((n) => n.provenance.synthetic)).toBe(true);
+    expect(a.economic).toEqual(b.economic);
+    expect(a.fundamentals).toEqual(b.fundamentals);
+    expect(a.economic.every((s) => s.provenance.synthetic)).toBe(true);
+    expect(a.fundamentals.every((f) => f.provenance.synthetic)).toBe(true);
+  });
+
+  it('keeps macro releases and filings point-in-time consistent', () => {
+    const d = generateDemoDataset(42, 300, 0);
+    const end = d.series[0]!.bars.at(-1)!.t + DAY_MS;
+    for (const s of d.economic) for (const o of s.observations) {
+      expect(o.releasedAt).toBeGreaterThan(o.period);
+      expect(o.releasedAt).toBeLessThanOrEqual(end);
+    }
+    for (const f of d.fundamentals) {
+      expect(f.filedAt).toBeGreaterThan(f.periodEnd);
+      expect(f.filedAt).toBeLessThanOrEqual(end);
+    }
+    // Earnings news is published on filing days, never before the statement exists.
+    const filings = new Set(d.fundamentals.map((f) => Math.floor(f.filedAt / DAY_MS)));
+    const earnings = d.news.filter((n) => /quarterly earnings expectations|misses earnings estimates|results in line/.test(n.headline));
+    expect(earnings.length).toBeGreaterThan(0);
+    for (const n of earnings) expect(filings.has(Math.floor(n.publishedAt / DAY_MS))).toBe(true);
   });
 });

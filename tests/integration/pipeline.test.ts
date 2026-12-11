@@ -44,6 +44,35 @@ describe('end-to-end pipeline on synthetic demo data', () => {
     for (const s of ov.snapshots) expect(s.lastTime).toBeLessThanOrEqual(run.asOf);
   });
 
+  it('runs economic and fundamental intelligence point-in-time', async () => {
+    const app = new ApexApplication(new MemoryStore());
+    await app.init();
+    await app.loadDemo();
+    const run = app.analyse('NWSC')!;
+    expect(run.results.get('economic')!.status).toBe('ok');
+    expect(run.results.get('fundamental')!.status).toBe('ok');
+    expect(run.results.get('fundamental')!.limitations.some((l) => l.severity === 'critical')).toBe(false);
+    expect(run.report!.dataCompleteness).toBe('full');
+    expect(app.analyse('DMIX')!.results.get('fundamental')!.status).toBe('not-applicable');
+    const macro = app.macroOverview()!;
+    expect(macro.indicators.length).toBeGreaterThanOrEqual(10);
+    expect(macro.history.length).toBeGreaterThan(12);
+    // The generator makes inflation surprises hurt the demo market; the event study should find that.
+    const dmixCpi = macro.sensitivities.get('DMIX')!.find((s) => s.indicator === 'CPI_YOY')!;
+    expect(dmixCpi.beta).toBeLessThan(0);
+    expect(dmixCpi.tStat).toBeLessThan(-2);
+
+    // Moving the as-of date back hides later filings and releases.
+    const past = app.latestDataTime! - 300 * DAY_MS;
+    await app.setAsOf(past);
+    const pastRun = app.analyse('NWSC')!;
+    const fd = pastRun.results.get('fundamental')!.details as { statements: { filedAt: number }[] };
+    expect(fd.statements.every((s) => s.filedAt <= pastRun.asOf)).toBe(true);
+    const pastMacro = app.macroOverview()!;
+    for (const i of pastMacro.indicators) expect(i.latest.releasedAt).toBeLessThanOrEqual(pastRun.asOf);
+    for (const r of pastRun.results.values()) for (const e of r.evidence) expect(e.observedAt).toBeLessThanOrEqual(pastRun.asOf);
+  });
+
   it('groups duplicate reports into stories', async () => {
     const app = new ApexApplication(new MemoryStore());
     await app.init();

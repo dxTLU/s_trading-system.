@@ -1,4 +1,5 @@
-import type { AnalysisContext, AssetInfo, EngineId, EngineResult, NewsItem, PriceSeries } from './types';
+import type { AnalysisContext, AssetInfo, EconomicSeries, EngineId, EngineResult, FinancialStatement, NewsItem, PriceSeries } from './types';
+import { economicAsOf, statementsAsOf } from '../data/point-in-time';
 import type { ModuleRegistry } from './module-registry';
 import type { DecisionReport } from '../engines/decision';
 import { logger } from './logging';
@@ -8,6 +9,8 @@ export interface DataSnapshot {
   prices: ReadonlyMap<string, PriceSeries>;
   news: readonly NewsItem[];
   assets: ReadonlyMap<string, AssetInfo>;
+  economic: readonly EconomicSeries[];
+  fundamentals: readonly FinancialStatement[];
   /** Increments whenever the underlying data changes (cache key). */
   version: number;
 }
@@ -23,7 +26,8 @@ export interface AnalysisRun {
 /**
  * Build a point-in-time context. This is the single place where look-ahead
  * protection is enforced: engines only ever receive bars with t <= asOf and news
- * with publishedAt <= asOf.
+ * with publishedAt <= asOf, economic observations with releasedAt <= asOf and
+ * financial statements with filedAt <= asOf.
  *
  * Convention: a daily bar stamped at 00:00 UTC on day D is treated as known at the
  * end of day D; callers therefore pass asOf = end of the selected day.
@@ -39,6 +43,8 @@ export function buildContext(data: DataSnapshot, symbol: string, asOf: number): 
     universe,
     assets: new Map(data.assets),
     news: data.news.filter((n) => n.publishedAt <= asOf),
+    economic: economicAsOf(data.economic, asOf),
+    fundamentals: statementsAsOf(data.fundamentals, asOf),
   };
   const asset = data.assets.get(symbol);
   if (asset) ctx.asset = asset;

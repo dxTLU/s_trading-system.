@@ -43,7 +43,10 @@ export interface DecisionReport {
   evidenceQualityReasons: string[];
   risk: { level: RiskLevel | 'unknown'; reasons: string[] };
   dataCompleteness: Completeness;
+  /** Engines that should have run but produced no usable output. */
   missing: string[];
+  /** Modules that do not exist yet (reported separately from missing data). */
+  notBuilt: string[];
   freshness: { lastBar: number | null; lastBarAgeDays: number | null; lastNews: number | null; lastNewsAgeDays: number | null; label: 'fresh' | 'stale' | 'outdated' | 'unknown' };
   horizons: HorizonAssessment[];
   conclusion: string;
@@ -60,7 +63,9 @@ export interface DecisionConfig {
 export const DEFAULT_DECISION_CONFIG: DecisionConfig = {
   // Sentiment is derived from the same headlines as News; it is shown but not
   // added to the balance, so the same information is not counted twice.
-  weights: { market: 1, technical: 1, news: 1, sentiment: 0, risk: 0 },
+  // Economic evidence is mostly market-wide context measured through the asset's
+  // own release-day history, so it carries a little less weight.
+  weights: { market: 1, technical: 1, news: 1, sentiment: 0, risk: 0, fundamental: 1, economic: 0.75 },
 };
 
 const NAMES: Partial<Record<EngineId, string>> = {
@@ -69,12 +74,21 @@ const NAMES: Partial<Record<EngineId, string>> = {
   news: 'News Intelligence',
   sentiment: 'Sentiment Intelligence',
   risk: 'Risk Intelligence',
+  economic: 'Economic Intelligence',
+  fundamental: 'Fundamental Intelligence',
 };
 
-const HORIZON_WEIGHTS: Record<'short-term' | 'medium-term', Partial<Record<EngineId, number>>> = {
-  'short-term': { technical: 1, news: 1, market: 0.5 },
-  'medium-term': { market: 1, technical: 0.6, news: 0.3 },
+export const HORIZON_WEIGHTS: Record<'short-term' | 'medium-term' | 'long-term', Partial<Record<EngineId, number>>> = {
+  'short-term': { technical: 1, news: 1, market: 0.5, economic: 0.3 },
+  'medium-term': { market: 1, technical: 0.6, news: 0.3, fundamental: 0.5, economic: 0.5 },
+  'long-term': { fundamental: 1, economic: 0.6, market: 0.4 },
 };
+
+/** Engines whose results feed the decision report. */
+const INPUTS: EngineId[] = ['market', 'technical', 'news', 'sentiment', 'risk', 'economic', 'fundamental'];
+/** Engines that must have usable output for coverage to count as full. */
+const CORE: EngineId[] = ['market', 'technical', 'news', 'risk', 'economic', 'fundamental'];
+const NOT_BUILT = 'Quantitative, pattern-discovery and cross-market engines are not yet built (planned stages 6–7); their evidence is absent.';
 
 export function balanceOf(evidence: Evidence[], weights: Partial<Record<EngineId, number>>): { pos: number; neg: number; balance: number; bias: Bias } {
   let pos = 0;
@@ -109,8 +123,8 @@ export function createDecisionEngine(config: DecisionConfig = DEFAULT_DECISION_C
   return {
     id: 'decision',
     name: 'Decision Intelligence',
-    version: '0.1.0',
-    dependsOn: ['market', 'technical', 'news', 'sentiment', 'risk'],
+    version: '0.2.0',
+    dependsOn: INPUTS,
     run(ctx, upstream) {
       const report = buildReport(ctx, upstream, config);
       const stance: Direction = report.bias === 'positive' ? 'bullish' : report.bias === 'negative' ? 'bearish' : report.bias === 'conflicted' ? 'mixed' : 'neutral';
@@ -131,8 +145,7 @@ export function createDecisionEngine(config: DecisionConfig = DEFAULT_DECISION_C
 }
 
 function buildReport(ctx: AnalysisContext, upstream: ReadonlyMap<EngineId, EngineResult>, config: DecisionConfig): DecisionReport {
-  const ids: EngineId[] = ['market', 'technical', 'news', 'sentiment', 'risk'];
-  const results = ids.map((id) => upstream.get(id)).filter((r): r is EngineResult => !!r);
+  const results = INPUTS.map((id) => upstream.get(id)).filter((r): r is EngineResult => !!r);
   const usable = results.filter((r) => r.status === 'ok');
   const evidence = usable.flatMap((r) => r.evidence);
   const { balance, bias } = balanceOf(evidence, config.weights);
@@ -161,16 +174,16 @@ function buildReport(ctx: AnalysisContext, upstream: ReadonlyMap<EngineId, Engin
   const riskRes = upstream.get('risk') as EngineResult<RiskDetails> | undefined;
   const risk = riskRes && riskRes.status === 'ok' ? { level: riskRes.details.level, reasons: riskRes.details.levelReasons } : { level: 'unknown' as const, reasons: ['Risk could not be estimated.'] };
 
-  // Completeness
+  // Completeness. "not-applicable" (e.g. fundamentals for an index) counts as covered.
   const missing: string[] = [];
-  for (const id of ['market', 'technical', 'news', 'risk'] as EngineId[]) {
+  let covered = 0;
+  for (const id of CORE) {
     const r = upstream.get(id);
-    if (!r || r.status !== 'ok') missing.push(`${NAMES[id]}: ${r ? r.status : 'not run'}`);
+    if (r && (r.status === 'ok' || r.status === 'not-applicable')) covered++;
+    else missing.push(`${NAMES[id]}: ${r ? r.status : 'not run'}`);
   }
-  missing.push('Fundamental, economic and cross-market engines are not yet built (planned stages 5–6).');
-  const okCore = 4 - (missing.length - 1);
-  // "full" is reserved for when fundamental and economic engines exist; today the best achievable is "partial".
-  const dataCompleteness: Completeness = okCore >= 2 ? 'partial' : 'minimal';
+  const dataCompleteness: Completeness = covered === CORE.length ? 'full' : covered >= 3 ? 'partial' : 'minimal';
+  const notBuilt = [NOT_BUILT];
 
   // Freshness
   const lastBar = ctx.bars[ctx.bars.length - 1]?.t ?? null;
@@ -197,18 +210,20 @@ function buildReport(ctx: AnalysisContext, upstream: ReadonlyMap<EngineId, Engin
   // Horizons
   const horizons: HorizonAssessment[] = [
     { horizon: 'intraday', description: 'Short-term market conditions', bias: 'insufficient', balance: 0, basis: 'Not assessed: only daily bars are available.' },
-    ...(['short-term', 'medium-term'] as const).map((h) => {
-      const r = balanceOf(evidence, HORIZON_WEIGHTS[h]);
+    ...(['short-term', 'medium-term', 'long-term'] as const).map((h) => {
       const w = HORIZON_WEIGHTS[h];
+      const r = balanceOf(evidence, w);
+      const desc = h === 'short-term' ? 'Several trading sessions' : h === 'medium-term' ? 'Weeks to months' : 'Months to years';
+      const fundamentalUsable = upstream.get('fundamental')?.status === 'ok';
+      const note = h === 'long-term' && !fundamentalUsable ? ' Fundamental evidence is unavailable for this asset, so this horizon rests on macro and price trend only.' : '';
       return {
         horizon: h,
-        description: h === 'short-term' ? 'Several trading sessions' : 'Weeks to months',
+        description: desc,
         bias: r.bias,
         balance: r.balance,
-        basis: `Weights: ${Object.entries(w).map(([k, v]) => `${k} ${v}`).join(', ')}.`,
+        basis: `Weights: ${Object.entries(w).map(([k, v]) => `${k} ${v}`).join(', ')}.${note}`,
       };
     }),
-    { horizon: 'long-term', description: 'Months to years', bias: 'insufficient', balance: 0, basis: 'Not assessed: requires fundamental and economic engines (planned).' },
   ];
 
   const syntheticData = !!ctx.provenance?.synthetic || ctx.news.some((n) => n.provenance.synthetic);
@@ -234,6 +249,7 @@ function buildReport(ctx: AnalysisContext, upstream: ReadonlyMap<EngineId, Engin
     risk,
     dataCompleteness,
     missing,
+    notBuilt,
     freshness: { lastBar, lastBarAgeDays, lastNews, lastNewsAgeDays, label: freshLabel },
     horizons,
     conclusion: '',
@@ -261,7 +277,7 @@ function writeConclusion(r: DecisionReport): string {
       if (r.conflicting.length) parts.push(`Some evidence from ${engineList(r.conflicting.slice(0, 4))} points the other way.`);
       break;
     case 'conflicted':
-      parts.push(`The evidence is conflicted: ${engineList(r.supporting)} and ${engineList(r.conflicting)} point in opposite directions, and neither side clearly dominates.`);
+      parts.push(`The evidence is conflicted: ${engineList(r.supporting)} on one side and ${engineList(r.conflicting)} on the other, with neither clearly dominating.`);
       break;
     case 'neutral':
       parts.push('The evidence does not support a directional view; signals are weak or offsetting.');

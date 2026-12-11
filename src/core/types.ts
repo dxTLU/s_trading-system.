@@ -148,4 +148,97 @@ export interface AnalysisContext {
   news: NewsItem[];
   /** Provenance of the price series for `symbol`. */
   provenance?: Provenance;
+  /** Economic series, each reduced to observations with releasedAt <= asOf. */
+  economic: EconomicSeries[];
+  /** Financial statements (all symbols, for peer comparison) with filedAt <= asOf. */
+  fundamentals: FinancialStatement[];
+}
+
+/* ------------------------------------------------------------------ */
+/* Stage 5 — economic and fundamental data                             */
+/* ------------------------------------------------------------------ */
+
+export type EconomicCategory =
+  | 'inflation'
+  | 'rates'
+  | 'growth'
+  | 'labour'
+  | 'sentiment'
+  | 'manufacturing'
+  | 'fiscal'
+  | 'fx'
+  | 'commodity'
+  | 'other';
+
+export type Frequency = 'daily' | 'weekly' | 'monthly' | 'quarterly' | 'annual' | 'irregular';
+
+/**
+ * One published value of an economic indicator.
+ *
+ * Point-in-time key: `releasedAt`, not `period`. A March CPI figure published on
+ * 10 April did not exist on 31 March. Revisions are stored as further vintages of
+ * the same period with a later `releasedAt`.
+ */
+export interface EconomicObservation {
+  /** Start of the reference period (UTC ms). */
+  period: Timestamp;
+  /** When the value became public (UTC ms). */
+  releasedAt: Timestamp;
+  /** True when the release time was not in the source and was estimated from a standard lag. */
+  releaseEstimated?: boolean;
+  value: number;
+  /** Market consensus before the release, when available. */
+  consensus?: number;
+}
+
+export interface EconomicSeries {
+  /** Indicator code, e.g. "CPI_YOY". */
+  id: string;
+  name: string;
+  category: EconomicCategory;
+  unit: string;
+  frequency: Frequency;
+  region?: string;
+  /** Sorted by period, then releasedAt. May contain several vintages per period. */
+  observations: EconomicObservation[];
+  provenance: Provenance;
+}
+
+export type PeriodType = 'quarter' | 'annual';
+
+/**
+ * One filed financial statement (income, cash flow and balance sheet items for a
+ * fiscal period). Point-in-time key: `filedAt`. Restatements are further records
+ * of the same period with a later `filedAt`.
+ */
+export interface FinancialStatement {
+  id: string;
+  symbol: string;
+  periodType: PeriodType;
+  fiscalPeriod: string;
+  periodEnd: Timestamp;
+  filedAt: Timestamp;
+  filingEstimated?: boolean;
+  currency?: string;
+  revenue?: number;
+  grossProfit?: number;
+  operatingIncome?: number;
+  pretaxIncome?: number;
+  incomeTax?: number;
+  netIncome?: number;
+  eps?: number;
+  interestExpense?: number;
+  operatingCashFlow?: number;
+  /** Capital expenditure as a positive number. */
+  capex?: number;
+  dividendsPaid?: number;
+  totalAssets?: number;
+  totalLiabilities?: number;
+  totalEquity?: number;
+  cash?: number;
+  totalDebt?: number;
+  currentAssets?: number;
+  currentLiabilities?: number;
+  sharesOutstanding?: number;
+  provenance: Provenance;
 }

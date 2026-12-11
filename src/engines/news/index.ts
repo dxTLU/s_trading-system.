@@ -175,8 +175,11 @@ export const newsEngine: Engine<NewsDetails> = {
     for (const s of macroStories.slice(0, 5)) {
       if (s.sentiment.label === 'neutral' || s.freshness < 0.25) continue;
       b.add({
-        claim: `Macro (${formatDate(s.firstReportedAt)}): "${s.headline}" — ${s.sentiment.label} tone. Effect on ${ctx.symbol} depends on its macro sensitivity, which is not yet modelled.`,
-        direction: s.sentiment.label === 'positive' ? 'bullish' : s.sentiment.label === 'negative' ? 'bearish' : 'mixed',
+        // A macro headline's tone says nothing about direction for a given asset (a rate hike can
+        // help a bank and hurt a bond fund). Economic Intelligence measures that link empirically,
+        // so here the story is context only and is not counted in the balance.
+        claim: `Macro (${formatDate(s.firstReportedAt)}): "${s.headline}" — ${s.sentiment.label} tone. How ${ctx.symbol} has historically reacted to such releases is measured by Economic Intelligence.`,
+        direction: 'neutral',
         strength: 0.35 * s.impact * s.freshness,
         method: 'Macro event classification',
         observedAt: s.lastReportedAt,

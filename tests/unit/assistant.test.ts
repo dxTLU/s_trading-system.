@@ -38,8 +38,19 @@ describe('research assistant answers', () => {
     expect(a.intent).toBe('why-move');
     expect(a.paragraphs.join(' ')).toMatch(/moved/);
     const f = answer(app, 'How is the valuation of NWSC?');
-    expect(f.paragraphs.join(' ')).toMatch(/not built yet/);
+    expect(f.intent).toBe('fundamentals');
+    expect(f.sources).toContain('Fundamental Intelligence');
+    expect(f.table?.rows.some((r) => r[0] === 'P/E · P/S')).toBe(true);
+    const e = answer(app, 'How does inflation affect DBND?');
+    expect(e.intent).toBe('economic');
+    expect(e.paragraphs.join(' ')).toMatch(/Regime:/);
+    // Fundamentals do not apply to a bond fund: the assistant says so rather than inventing figures.
+    const nf = answer(app, 'What do the fundamentals of DBND look like?');
+    expect(nf.paragraphs.join(' ')).toMatch(/not applicable/i);
+    const pat = answer(app, 'Find historical analogues for NWSC');
+    expect(pat.paragraphs.join(' ')).toMatch(/not built yet/);
     const c = answer(app, 'Compare HLEN and BRPT');
     expect(c.table?.rows).toHaveLength(2);
+    expect(c.table?.headers).toContain('F-score');
   });
 });

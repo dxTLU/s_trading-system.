@@ -23,7 +23,7 @@ export function renderReport(r: DecisionReport): string {
   <div class="stats">
     ${stat('Evidence quality', r.evidenceQuality.toUpperCase(), r.evidenceQuality === 'high' ? 'up' : r.evidenceQuality === 'low' ? 'down' : 'warn', r.evidenceQualityReasons.join('; '))}
     ${stat('Risk assessment', r.risk.level.toUpperCase(), levelCls(r.risk.level) as 'up', r.risk.reasons.join('; '))}
-    ${stat('Data completeness', r.dataCompleteness.toUpperCase(), r.dataCompleteness === 'minimal' ? 'down' : 'warn', r.missing.join('\n'))}
+    ${stat('Data completeness', r.dataCompleteness.toUpperCase(), r.dataCompleteness === 'minimal' ? 'down' : 'warn', [...r.missing, ...(r.notBuilt ?? [])].join('\n'))}
     ${stat('Data freshness', r.freshness.label.toUpperCase(), r.freshness.label === 'fresh' ? 'up' : 'warn', `Last bar ${r.freshness.lastBar ? formatDate(r.freshness.lastBar) : '—'}; last news ${r.freshness.lastNews ? formatDate(r.freshness.lastNews) : '—'}`)}
     ${stat('Model reliability', 'UNVALIDATED', 'warn', r.modelReliability)}
   </div>`;
@@ -44,7 +44,7 @@ export function renderReport(r: DecisionReport): string {
       ${panel('Evidence against the assessment', evidenceList(r.conflicting), { subtitle: `${r.conflicting.length} items` })}
       ${engines}
       ${panel('Context (non-directional)', evidenceList(r.contextual.slice(0, 12)))}
-      ${panel('Limitations & missing information', limitationsList(r.limitations) + `<ul class="plain small">${r.missing.map((m) => `<li>• ${esc(m)}</li>`).join('')}</ul>`)}
+      ${panel('Limitations & missing information', limitationsList(r.limitations) + `<ul class="plain small">${r.missing.map((m) => `<li>• Missing: ${esc(m)}</li>`).join('')}${(r.notBuilt ?? []).map((m) => `<li>• ${esc(m)}</li>`).join('')}</ul>`)}
       ${panel('Audit trail — methods applied', `<ul class="plain small">${r.methods.map((m) => `<li><b>${m.engine}</b>: ${esc(m.methods.join(', ') || '—')}</li>`).join('')}</ul>`)}
     </div>`;
 }

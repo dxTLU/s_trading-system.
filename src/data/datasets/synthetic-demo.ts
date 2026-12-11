@@ -2,20 +2,26 @@
  * SYNTHETIC DEMO DATA GENERATOR
  *
  * Produces a deterministic, entirely fictional market (companies, prices, news,
- * outlets) so that APEX can be explored before the user imports real data.
- * Every record is tagged `provenance.synthetic = true` and the UI labels it as
- * synthetic wherever it is shown. None of it describes a real company or market.
+ * outlets, macro releases, financial statements) so that APEX can be explored
+ * before the user imports real data. Every record is tagged
+ * `provenance.synthetic = true` and the UI labels it as synthetic wherever it is
+ * shown. None of it describes a real company, economy or market.
  *
  * Model: regime-switching market factor (calm / sideways / stressed) + sector
- * factors + idiosyncratic noise, with scheduled corporate events that create
- * price jumps, volume spikes and multi-outlet news coverage (including
- * near-duplicate reports of the same event and mixed-signal headlines).
+ * factors + idiosyncratic noise. A fictional economy (synthetic-macro.ts)
+ * publishes releases with consensus forecasts; surprises move prices on the
+ * release day. Fictional companies file quarterly statements
+ * (synthetic-fundamentals.ts); filing days carry earnings news whose tone follows
+ * the reported numbers. Other corporate events create jumps, volume spikes and
+ * multi-outlet coverage (including near-duplicate reports and mixed signals).
  */
-import type { AssetClass, AssetInfo, NewsItem, PriceBar, PriceSeries, Provenance } from '../../core/types';
+import type { AssetClass, AssetInfo, EconomicSeries, FinancialStatement, NewsItem, PriceBar, PriceSeries, Provenance } from '../../core/types';
 import type { DatasetMeta } from '../import-manager';
 import { gaussian, mulberry32 } from '../../utils/prng';
 import { hashString } from '../../utils/ids';
 import { DAY_MS } from '../../utils/time';
+import { generateMacro, type Regime } from './synthetic-macro';
+import { generateFundamentals, restate, type QuarterFacts } from './synthetic-fundamentals';
 
 interface DemoAsset {
   symbol: string;
@@ -47,7 +53,6 @@ const ASSETS: DemoAsset[] = [
 
 const OUTLETS = ['Demo Wire', 'Ledger Daily (demo)', 'Market Courier (demo)', 'Ticker Tribune (demo)', 'Harbor Business Review (demo)'];
 
-type Regime = 'calm' | 'sideways' | 'stressed';
 const REGIMES: Record<Regime, { mu: number; sigma: number; stay: number }> = {
   calm: { mu: 0.0006, sigma: 0.0075, stay: 0.985 },
   sideways: { mu: 0.0, sigma: 0.011, stay: 0.975 },
@@ -62,23 +67,36 @@ interface EventTemplate {
   headlines: string[];
 }
 
-const EVENTS: EventTemplate[] = [
-  { type: 'earnings-beat', shock: 4, volumeMult: 3.2, headlines: [
-    '{name} beats quarterly earnings expectations as revenue climbs {pct}%',
-    '{name} posts stronger-than-expected profit, revenue up {pct}%',
+/** Earnings outcomes; which one is used is decided by the filed numbers. */
+const EARNINGS: Record<'beat' | 'miss' | 'mixed' | 'inline', EventTemplate> = {
+  beat: { type: 'earnings-beat', shock: 4, volumeMult: 3.2, headlines: [
+    '{name} beats quarterly earnings expectations; revenue {rev} year on year',
+    '{name} posts stronger-than-expected profit, revenue {rev}',
     '{alias} tops analyst estimates on robust demand',
     '{name} quarterly results exceed forecasts; shares rise',
   ] },
-  { type: 'earnings-miss', shock: -4.5, volumeMult: 3.5, headlines: [
-    '{name} misses earnings estimates as margins shrink',
+  miss: { type: 'earnings-miss', shock: -4.5, volumeMult: 3.5, headlines: [
+    '{name} misses earnings estimates; revenue {rev} year on year',
     '{name} reports disappointing quarter, profit falls short of forecasts',
     '{alias} earnings miss expectations amid weak demand',
   ] },
-  { type: 'mixed-guidance', shock: -2.5, volumeMult: 2.8, headlines: [
+  mixed: { type: 'mixed-guidance', shock: -2.5, volumeMult: 2.8, headlines: [
     '{name} revenue increases {pct}%, but management lowers full-year outlook',
     '{name} beats on revenue but cuts guidance for the year',
     '{alias} sales grow, however company warns of slower growth ahead',
   ] },
+  inline: { type: 'earnings-inline', shock: 0, volumeMult: 2.0, headlines: [
+    '{name} quarterly results in line with expectations; revenue {rev} year on year',
+    '{alias} reports quarter broadly in line with forecasts',
+  ] },
+};
+
+const RESTATEMENT: EventTemplate = { type: 'restatement', shock: -3, volumeMult: 2.6, headlines: [
+  '{name} restates prior-quarter results, cutting reported revenue and profit',
+  '{alias} revises earlier quarterly results lower after accounting review',
+] };
+
+const EVENTS: EventTemplate[] = [
   { type: 'lawsuit', shock: -2.2, volumeMult: 2.2, headlines: [
     '{name} faces class-action lawsuit over disclosure practices',
     'Investors sue {name} alleging misleading statements',
@@ -105,21 +123,37 @@ const EVENTS: EventTemplate[] = [
   ] },
 ];
 
-const MACRO: { headline: string; shock: number }[] = [
-  { headline: 'Central bank raises interest rates by 50 basis points to fight persistent inflation', shock: -1.6 },
-  { headline: 'Inflation slows more than expected, easing pressure on policymakers', shock: 1.4 },
-  { headline: 'Unemployment rises unexpectedly as hiring slows', shock: -1.1 },
-  { headline: 'Manufacturing activity contracts for third straight month', shock: -0.9 },
-  { headline: 'Central bank holds rates steady, signals possible cuts later this year', shock: 1.2 },
-  { headline: 'GDP growth beats forecasts on strong consumer spending', shock: 1.0 },
-  { headline: 'Oil prices surge after supply disruption fears', shock: -0.6 },
+/** Occasional commodity headlines (no scheduled release behind them). */
+const OIL_NEWS: { headline: string; market: number; energy: number }[] = [
+  { headline: 'Oil prices surge after supply disruption fears', market: -0.004, energy: 0.02 },
+  { headline: 'Oil prices slide as supply concerns ease', market: 0.002, energy: -0.018 },
 ];
+
+/** Market return per 1 standardised surprise, by indicator (the generator's ground truth). */
+export const MARKET_SURPRISE_LOAD: Record<string, number> = {
+  CPI_YOY: -0.006,
+  PAYROLLS: 0.002,
+  PMI_MFG: 0.002,
+  POLICY_RATE: -0.008,
+  GDP_QOQ_SAAR: 0.0015,
+};
+
+/** Extra asset-specific return per 1 standardised surprise (on top of beta × market). */
+export const ASSET_SURPRISE_LOAD: Record<string, Record<string, number>> = {
+  DBND: { CPI_YOY: -0.003, POLICY_RATE: -0.005 },
+  CVBK: { POLICY_RATE: 0.012 },
+  DGLD: { CPI_YOY: 0.003, POLICY_RATE: -0.003 },
+  HLEN: { PMI_MFG: 0.002 },
+  BRPT: { PMI_MFG: 0.003 },
+};
 
 export interface DemoDataset {
   meta: DatasetMeta[];
   series: PriceSeries[];
   news: NewsItem[];
   assets: AssetInfo[];
+  economic: EconomicSeries[];
+  fundamentals: FinancialStatement[];
 }
 
 /** Business days (Mon–Fri) starting at `start`. */
@@ -134,6 +168,8 @@ function businessDays(start: number, count: number): number[] {
   return out;
 }
 
+const dayOf = (t: number) => Math.floor(t / DAY_MS) * DAY_MS;
+
 export function generateDemoDataset(seed = 20260101, days = 760, importedAt = Date.now()): DemoDataset {
   const rand = mulberry32(seed);
   const n = () => gaussian(rand);
@@ -146,90 +182,192 @@ export function generateDemoDataset(seed = 20260101, days = 760, importedAt = Da
     notes: `Fictional market generated with seed ${seed}. Not real market data.`,
   };
   const dates = businessDays(Date.UTC(2023, 0, 2), days);
+  const first = dates[0] as number;
+  const last = dates[days - 1] as number;
+  const endT = last + DAY_MS - 1;
+  const dayIndex = new Map(dates.map((t, i) => [t, i]));
+  /** Index of the first trading day on/after `t`'s day (releases after the close roll to the next day). */
+  const tradingDayFor = (t: number): number | undefined => {
+    let d = dayOf(t);
+    if ((t - d) / 3_600_000 >= 21) d += DAY_MS;
+    for (let k = 0; k < 5; k++, d += DAY_MS) {
+      const i = dayIndex.get(d);
+      if (i !== undefined) return i;
+    }
+    return undefined;
+  };
   const sectors = [...new Set(ASSETS.map((a) => a.sector))];
 
-  // Regimes and factor returns
+  // 1. Market regimes, simulated from 2021 so the macro history has a past.
+  const regimeDays: number[] = [];
+  for (let t = Date.UTC(2021, 0, 4); t <= last; t += DAY_MS) {
+    const dow = new Date(t).getUTCDay();
+    if (dow !== 0 && dow !== 6) regimeDays.push(t);
+  }
+  const allRegimes: Regime[] = [];
+  const monthRegimes = new Map<number, Regime>();
   let regime: Regime = 'calm';
-  const regimes: Regime[] = [];
-  const market: number[] = [];
-  const sectorRet: Record<string, number[]> = Object.fromEntries(sectors.map((s) => [s, [] as number[]]));
-  const macroShock = new Array<number>(days).fill(0);
+  for (const t of regimeDays) {
+    if (rand() > REGIMES[regime].stay) {
+      const options = (Object.keys(REGIMES) as Regime[]).filter((r) => r !== regime);
+      regime = options[Math.floor(rand() * options.length)] as Regime;
+    }
+    allRegimes.push(regime);
+    const dt = new Date(t);
+    const key = dt.getUTCFullYear() * 12 + dt.getUTCMonth();
+    if (dt.getUTCDate() >= 15 && !monthRegimes.has(key)) monthRegimes.set(key, regime);
+  }
+  const monthRegime = (t: number): Regime => {
+    const dt = new Date(t);
+    return monthRegimes.get(dt.getUTCFullYear() * 12 + dt.getUTCMonth()) ?? regime;
+  };
+  const regimes = allRegimes.slice(regimeDays.indexOf(first));
+
+  // 2. Fictional economy.
+  const macro = generateMacro(rand, monthRegime, 2021, endT, provenance);
+  const growthAt = (qEnd: number) => {
+    const m = macro.latent.filter((x) => x.t <= qEnd && x.t > qEnd - 92 * DAY_MS);
+    return m.length ? m.reduce((a, x) => a + x.g, 0) / m.length : 0;
+  };
+
+  // 3. Company filings.
+  const assetBySymbol = new Map(ASSETS.map((a) => [a.symbol, a]));
+  const filings = generateFundamentals(rand, 2021, endT, first, growthAt, (s) => assetBySymbol.get(s)?.start ?? 1, provenance);
+  const fundamentals: FinancialStatement[] = [];
+  for (const facts of filings.values()) fundamentals.push(...facts.map((f) => f.statement));
+
+  // 4. News and corporate events.
   const news: NewsItem[] = [];
-  const pushNews = (dayIdx: number, minute: number, source: string, headline: string, symbols?: string[]) => {
-    const publishedAt = (dates[dayIdx] as number) + (13 * 60 + 30 + minute) * 60_000;
+  const pushNewsAt = (publishedAt: number, source: string, headline: string, symbols?: string[]) => {
     const id = `n_${hashString(`${publishedAt}|${source}|${headline}`)}`;
     const item: NewsItem = { id, publishedAt, source, headline, provenance };
     if (symbols) item.symbols = symbols;
     news.push(item);
   };
+  const pushNews = (dayIdx: number, minute: number, source: string, headline: string, symbols?: string[]) =>
+    pushNewsAt((dates[dayIdx] as number) + (13 * 60 + 30 + minute) * 60_000, source, headline, symbols);
+  const fill = (tpl: string, a: DemoAsset, vars: Record<string, string>) =>
+    Object.entries({ name: a.name, alias: a.aliases[0] ?? a.name, ...vars }).reduce((h, [k, v]) => h.replace(`{${k}}`, v), tpl);
 
-  for (let d = 0; d < days; d++) {
-    const cfg = REGIMES[regime];
-    if (rand() > cfg.stay) {
-      const options = (Object.keys(REGIMES) as Regime[]).filter((r) => r !== regime);
-      regime = options[Math.floor(rand() * options.length)] as Regime;
+  interface DayEvent { tpl: EventTemplate; scale: number }
+  const eventsByAsset = new Map<string, Map<number, DayEvent>>();
+  const publishEvent = (a: DemoAsset, d: number, tpl: EventTemplate, vars: Record<string, string>, minuteOffset = 0) => {
+    const outlets = 1 + Math.floor(rand() * Math.min(4, tpl.headlines.length + 1));
+    for (let o = 0; o < outlets; o++) {
+      const h = fill(tpl.headlines[o % tpl.headlines.length] as string, a, vars);
+      // Some outlets tag symbols, others don't: the news engine must link via names.
+      pushNews(d, minuteOffset + o * 11 + Math.floor(rand() * 9), OUTLETS[(o + d) % OUTLETS.length] as string, h, rand() < 0.5 ? [a.symbol] : undefined);
     }
-    regimes.push(regime);
-    if (d > 5 && rand() < 0.03) {
-      const m = MACRO[Math.floor(rand() * MACRO.length)] as (typeof MACRO)[number];
-      macroShock[d] = m.shock * REGIMES[regime].sigma;
-      const outlets = 1 + Math.floor(rand() * 3);
-      for (let o = 0; o < outlets; o++) pushNews(d, o * 7, OUTLETS[o] as string, m.headline);
-    }
-    const r = REGIMES[regime];
-    market.push(r.mu + r.sigma * n() + (macroShock[d] as number));
-    for (const s of sectors) (sectorRet[s] as number[]).push(0.006 * n());
-  }
+  };
 
-  // Corporate events
-  const eventsByAsset = new Map<string, Map<number, EventTemplate>>();
   for (const a of ASSETS.filter((x) => x.assetClass === 'equity')) {
-    const ev = new Map<number, EventTemplate>();
-    let d = 20 + Math.floor(rand() * 40);
-    while (d < days - 1) {
-      const roll = rand();
-      const quarterly = roll < 0.55;
-      const pool = quarterly
-        ? EVENTS.filter((e) => e.type.startsWith('earnings') || e.type === 'mixed-guidance')
-        : EVENTS.filter((e) => !e.type.startsWith('earnings') && e.type !== 'mixed-guidance');
-      const tpl = pool[Math.floor(rand() * pool.length)] as EventTemplate;
-      ev.set(d, tpl);
-      const outlets = 1 + Math.floor(rand() * Math.min(4, tpl.headlines.length + 1));
-      const pct = (4 + rand() * 18).toFixed(0);
-      const bn = (0.5 + rand() * 4).toFixed(1);
-      for (let o = 0; o < outlets; o++) {
-        const h = (tpl.headlines[o % tpl.headlines.length] as string)
-          .replace('{name}', a.name)
-          .replace('{alias}', a.aliases[0] ?? a.name)
-          .replace('{pct}', pct)
-          .replace('{bn}', bn);
-        // Some outlets tag symbols, others don't — the news engine must link via names.
-        pushNews(d, o * 11 + Math.floor(rand() * 9), OUTLETS[(o + d) % OUTLETS.length] as string, h, rand() < 0.5 ? [a.symbol] : undefined);
+    const ev = new Map<number, DayEvent>();
+    const facts: QuarterFacts[] = filings.get(a.symbol) ?? [];
+    // Earnings: the reaction and the tone follow the filed numbers (plus noise standing in for expectations).
+    facts.forEach((f, i) => {
+      const d = tradingDayFor(f.statement.filedAt);
+      if (d === undefined || f.statement.filedAt < first) return;
+      const prev = facts[i - 1];
+      const accel = f.revYoY !== null && prev?.revYoY != null ? f.revYoY - prev.revYoY : 0;
+      const marginChange = f.omYoY ?? 0;
+      const score = accel / 0.03 + Math.max(-2, Math.min(2, marginChange / 0.02)) + 0.7 * n();
+      const outcome = f.revYoY !== null && f.revYoY > 0.02 && marginChange < -0.015 && rand() < 0.7 ? 'mixed' : score > 0.8 ? 'beat' : score < -0.8 ? 'miss' : 'inline';
+      const tpl = EARNINGS[outcome];
+      const rev = f.revYoY === null || Math.abs(f.revYoY) < 0.005 ? 'flat' : `${f.revYoY >= 0 ? 'up' : 'down'} ${Math.abs(f.revYoY * 100).toFixed(0)}%`;
+      ev.set(d, { tpl, scale: outcome === 'inline' ? 0.4 * Math.sign(score) : 1 });
+      publishEvent(a, d, tpl, { rev, pct: f.revYoY === null ? '0' : (f.revYoY * 100).toFixed(0) });
+    });
+    // One restatement (Quillon): a later filing revises an earlier quarter lower.
+    if (a.symbol === 'QBIT') {
+      const inWindow = facts.filter((f) => f.statement.filedAt >= first);
+      const target = inWindow[Math.floor(inWindow.length * 0.6)];
+      if (target) {
+        let at = target.statement.filedAt + 52 * DAY_MS;
+        while ([0, 6].includes(new Date(at).getUTCDay())) at += DAY_MS;
+        const d = tradingDayFor(at);
+        if (at <= endT && d !== undefined && !ev.has(d)) {
+          fundamentals.push(restate(target.statement, at, 0.94));
+          ev.set(d, { tpl: RESTATEMENT, scale: 1 });
+          publishEvent(a, d, RESTATEMENT, {});
+        }
       }
-      d += 25 + Math.floor(rand() * 45);
+    }
+    // Other corporate events, kept away from filing days.
+    const busy = (d: number) => [-2, -1, 0, 1, 2].some((k) => ev.has(d + k));
+    let d = 20 + Math.floor(rand() * 60);
+    while (d < days - 1) {
+      if (!busy(d)) {
+        const tpl = EVENTS[Math.floor(rand() * EVENTS.length)] as EventTemplate;
+        ev.set(d, { tpl, scale: 1 });
+        publishEvent(a, d, tpl, { bn: (0.5 + rand() * 4).toFixed(1) });
+      }
+      d += 55 + Math.floor(rand() * 70);
     }
     eventsByAsset.set(a.symbol, ev);
   }
 
-  // Prices
+  // 5. Macro releases: news at the release time, price reaction on the trading day that first sees them.
+  const marketMacro = new Array<number>(days).fill(0);
+  const assetMacro = new Map<string, number[]>(ASSETS.map((a) => [a.symbol, new Array<number>(days).fill(0)]));
+  const releaseDay = new Array<boolean>(days).fill(false);
+  for (const r of macro.releases) {
+    if (r.releasedAt < first) continue;
+    const d = tradingDayFor(r.releasedAt);
+    if (d === undefined) continue;
+    const z = Math.max(-3, Math.min(3, r.surpriseZ));
+    marketMacro[d] = (marketMacro[d] as number) + (MARKET_SURPRISE_LOAD[r.indicator] ?? 0) * z;
+    for (const [sym, loads] of Object.entries(ASSET_SURPRISE_LOAD)) {
+      const arr = assetMacro.get(sym) as number[];
+      arr[d] = (arr[d] as number) + (loads[r.indicator] ?? 0) * z;
+    }
+    releaseDay[d] = true;
+    const outlets = 1 + Math.floor(rand() * 3);
+    for (let o = 0; o < outlets; o++) pushNewsAt(r.releasedAt + o * 4 * 60_000, OUTLETS[o] as string, r.headline);
+  }
+
+  // 6. Factor returns.
+  const market: number[] = [];
+  const sectorRet: Record<string, number[]> = Object.fromEntries(sectors.map((s) => [s, [] as number[]]));
+  for (let d = 0; d < days; d++) {
+    const r = REGIMES[regimes[d] as Regime];
+    let oil = 0;
+    let energy = 0;
+    if (d > 5 && rand() < 0.006) {
+      const o = OIL_NEWS[Math.floor(rand() * OIL_NEWS.length)] as (typeof OIL_NEWS)[number];
+      oil = o.market;
+      energy = o.energy;
+      const outlets = 1 + Math.floor(rand() * 3);
+      for (let k = 0; k < outlets; k++) pushNews(d, k * 7, OUTLETS[k] as string, o.headline);
+    }
+    market.push(r.mu + r.sigma * n() + (marketMacro[d] as number) + oil);
+    for (const s of sectors) (sectorRet[s] as number[]).push(0.006 * n() + (s === 'Energy' ? energy : 0));
+  }
+
+  // 7. Prices.
   const series: PriceSeries[] = ASSETS.map((a) => {
     const ev = eventsByAsset.get(a.symbol);
+    const own = assetMacro.get(a.symbol) as number[];
     const bars: PriceBar[] = [];
     let prevClose = a.start;
     for (let d = 0; d < days; d++) {
       const e = ev?.get(d);
-      const sectorR = a.sectorBeta ? (sectorRet[a.sector] as number[])[d] as number : 0;
-      const shock = e ? e.shock * a.idioVol * (0.7 + rand() * 0.6) : 0;
-      const ret = a.drift + a.beta * (market[d] as number) + a.sectorBeta * sectorR + a.idioVol * n() + shock;
+      const sectorR = a.sectorBeta ? ((sectorRet[a.sector] as number[])[d] as number) : 0;
+      const shock = e ? e.tpl.shock * e.scale * a.idioVol * (0.7 + rand() * 0.6) + (e.tpl.shock === 0 ? e.scale * a.idioVol : 0) : 0;
+      const ret = a.drift + a.beta * (market[d] as number) + a.sectorBeta * sectorR + a.idioVol * n() + shock + (own[d] as number);
       const gap = (e ? shock * 0.6 : 0) + 0.25 * a.idioVol * n();
       const open = prevClose * (1 + gap);
       const close = Math.max(0.5, prevClose * (1 + ret));
-      const span = Math.abs(n()) * (a.idioVol + REGIMES[regimes[d] as Regime].sigma * Math.abs(a.beta)) * 0.6;
+      const sigma = a.idioVol + REGIMES[regimes[d] as Regime].sigma * Math.abs(a.beta);
+      const span = Math.abs(n()) * sigma * 0.6;
       const high = Math.max(open, close) * (1 + span * rand());
       const low = Math.min(open, close) * (1 - span * rand());
-      const sigma = a.idioVol + REGIMES[regimes[d] as Regime].sigma * Math.abs(a.beta);
       const volume = Math.round(
-        a.baseVolume * (1 + 0.6 * Math.abs(ret) / sigma) * Math.exp(0.25 * n()) * (e ? e.volumeMult : 1) * (regimes[d] === 'stressed' ? 1.4 : 1),
+        a.baseVolume *
+          (1 + (0.6 * Math.abs(ret)) / sigma) *
+          Math.exp(0.25 * n()) *
+          (e ? e.tpl.volumeMult : 1) *
+          (releaseDay[d] ? 1.15 : 1) *
+          (regimes[d] === 'stressed' ? 1.4 : 1),
       );
       bars.push({ t: dates[d] as number, open: round(open), high: round(high), low: round(low), close: round(close), volume });
       prevClose = close;
@@ -238,6 +376,7 @@ export function generateDemoDataset(seed = 20260101, days = 760, importedAt = Da
   });
 
   news.sort((x, y) => x.publishedAt - y.publishedAt);
+  fundamentals.sort((x, y) => x.symbol.localeCompare(y.symbol) || x.periodEnd - y.periodEnd || x.filedAt - y.filedAt);
   const assets: AssetInfo[] = ASSETS.map((a) => ({
     symbol: a.symbol,
     name: a.name,
@@ -247,27 +386,29 @@ export function generateDemoDataset(seed = 20260101, days = 760, importedAt = Da
     aliases: a.aliases,
     provenance,
   }));
+  const economic = macro.series;
 
-  const from = dates[0] as number;
-  const to = dates[dates.length - 1] as number;
   const common = { source: provenance.source, importedAt, synthetic: true, notes: provenance.notes as string, validation: { errors: 0, warnings: 0, rejected: 0 } };
   const symbols = ASSETS.map((a) => a.symbol).sort();
-  // News and assets share the dataset id so deleting the demo removes everything.
+  const observations = economic.reduce((acc, s) => acc + s.observations.length, 0);
+  // Every record shares the dataset id so deleting the demo removes everything.
   return {
     meta: [
       {
         ...common,
         id: datasetId,
-        name: 'APEX synthetic demo (prices, news, assets)',
+        name: 'APEX synthetic demo (prices, news, assets, macro, fundamentals)',
         kind: 'prices',
-        recordCount: days * ASSETS.length + news.length + assets.length,
+        recordCount: days * ASSETS.length + news.length + assets.length + observations + fundamentals.length,
         symbols,
-        range: { from, to },
+        range: { from: first, to: last },
       },
     ],
     series,
     news,
     assets,
+    economic,
+    fundamentals,
   };
 }
 

@@ -62,7 +62,7 @@ async function boot(): Promise<void> {
     $('data-badge').innerHTML = badge + (!app.asOfIsLatest ? ' <span class="badge info" title="Point-in-time mode: engines only see data up to this date">POINT-IN-TIME</span>' : '');
     $<HTMLDataListElement>('cmd-list').innerHTML = app.symbols.map((s) => `<option value="${s}">${esc(app.asset(s)?.name ?? '')}</option>`).join('') + PAGES.map((p) => `<option value="${p.short}">`).join('');
     const active = MODULES.filter((m) => m.status === 'active').length;
-    $('status').innerHTML = `<span>STORAGE ${app.store.kind === 'indexeddb' ? 'IndexedDB (local)' : 'memory (not persisted)'}</span><span>DATASETS ${app.datasets.length}</span><span>ASSETS ${app.symbols.length}</span><span>NEWS ${app.data.news.length}</span><span>ENGINES ${active}/16 ACTIVE</span><span>NO EXTERNAL APIS</span><span class="grow"></span><span>APEX v0.1.0 · research software, not investment advice</span>`;
+    $('status').innerHTML = `<span>STORAGE ${app.store.kind === 'indexeddb' ? 'IndexedDB (local)' : 'memory (not persisted)'}</span><span>DATASETS ${app.datasets.length}</span><span>ASSETS ${app.symbols.length}</span><span>NEWS ${app.data.news.length}</span><span>ENGINES ${active}/16 ACTIVE</span><span>NO EXTERNAL APIS</span><span class="grow"></span><span>APEX v0.2.0 · research software, not investment advice</span>`;
     $('banner').innerHTML = app.usesSyntheticData ? syntheticBanner() : '';
   }
 

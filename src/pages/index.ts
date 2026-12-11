@@ -9,15 +9,17 @@ import { assistantPage } from './assistant';
 import { dataCenterPage } from './data-center';
 import { settingsPage } from './settings';
 import { plannedPage } from './planned';
+import { economicPage } from './economic';
+import { fundamentalsPage } from './fundamentals';
 
 /** Navigation order follows the APEX specification. */
 export const PAGES: Page[] = [
   overviewPage,
   marketsPage,
   newsPage,
-  plannedPage('economic', 'Economic Center', 'Economic Center — Economic Intelligence', [4], ''),
+  economicPage,
   technicalPage,
-  plannedPage('fundamentals', 'Fundamentals', 'Fundamentals — Company Research', [6]),
+  fundamentalsPage,
   plannedPage('quant', 'Quant Lab', 'Quant Lab — Quantitative Intelligence', [7, 9]),
   plannedPage('patterns', 'Pattern Discovery', 'Pattern Discovery — Historical Analogues', [8]),
   predictionsPage,
@@ -30,4 +32,4 @@ export const PAGES: Page[] = [
   settingsPage,
 ];
 
-export const PLANNED_IDS = new Set(['economic', 'fundamentals', 'quant', 'patterns', 'portfolio', 'backtesting', 'paper']);
+export const PLANNED_IDS = new Set(['quant', 'patterns', 'portfolio', 'backtesting', 'paper']);

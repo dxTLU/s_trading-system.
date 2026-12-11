@@ -1,4 +1,4 @@
-import type { AssetInfo, NewsItem, PriceSeries } from '../core/types';
+import type { AssetInfo, EconomicSeries, FinancialStatement, NewsItem, PriceSeries } from '../core/types';
 import type { DatasetMeta } from './import-manager';
 
 /** A saved research report (research memory). */
@@ -24,6 +24,10 @@ export interface ApexStore {
   putNews(items: NewsItem[]): Promise<void>;
   getAllAssets(): Promise<AssetInfo[]>;
   putAssets(assets: AssetInfo[]): Promise<void>;
+  getAllEconomic(): Promise<EconomicSeries[]>;
+  putEconomic(series: EconomicSeries[]): Promise<void>;
+  getAllFundamentals(): Promise<FinancialStatement[]>;
+  putFundamentals(statements: FinancialStatement[]): Promise<void>;
   listReports(): Promise<SavedReport[]>;
   putReport(r: SavedReport): Promise<void>;
   deleteReport(id: string): Promise<void>;
@@ -32,18 +36,21 @@ export interface ApexStore {
   clearAll(): Promise<void>;
 }
 
-type StoreName = 'datasets' | 'prices' | 'news' | 'assets' | 'reports' | 'settings';
+type StoreName = 'datasets' | 'prices' | 'news' | 'assets' | 'economic' | 'fundamentals' | 'reports' | 'settings';
 const STORES: Record<StoreName, string> = {
   datasets: 'id',
   prices: 'symbol',
   news: 'id',
   assets: 'symbol',
+  economic: 'id',
+  fundamentals: 'id',
   reports: 'id',
   settings: 'key',
 };
 
 const DB_NAME = 'apex';
-const DB_VERSION = 1;
+/** v2 (stage 5) adds the economic and fundamentals stores; upgrades keep existing data. */
+const DB_VERSION = 2;
 
 function req<T>(r: IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
@@ -104,6 +111,10 @@ export class IndexedDbStore implements ApexStore {
   putNews = (n: NewsItem[]) => this.putMany('news', n);
   getAllAssets = () => this.all<AssetInfo>('assets');
   putAssets = (a: AssetInfo[]) => this.putMany('assets', a);
+  getAllEconomic = () => this.all<EconomicSeries>('economic');
+  putEconomic = (s: EconomicSeries[]) => this.putMany('economic', s);
+  getAllFundamentals = () => this.all<FinancialStatement>('fundamentals');
+  putFundamentals = (s: FinancialStatement[]) => this.putMany('fundamentals', s);
   listReports = () => this.all<SavedReport>('reports');
   putReport = (r: SavedReport) => this.putMany('reports', [r]);
   deleteReport = (id: string) => this.del('reports', id);
@@ -118,7 +129,7 @@ export class IndexedDbStore implements ApexStore {
   }
 
   async deleteDataset(id: string): Promise<void> {
-    const stores: StoreName[] = ['prices', 'news', 'assets'];
+    const stores: StoreName[] = ['prices', 'news', 'assets', 'economic', 'fundamentals'];
     const tx = this.db.transaction([...stores, 'datasets'], 'readwrite');
     for (const s of stores) {
       const os = tx.objectStore(s);
@@ -150,6 +161,8 @@ export class MemoryStore implements ApexStore {
     prices: new Map(),
     news: new Map(),
     assets: new Map(),
+    economic: new Map(),
+    fundamentals: new Map(),
     reports: new Map(),
     settings: new Map(),
   };
@@ -169,6 +182,10 @@ export class MemoryStore implements ApexStore {
   putNews = (n: NewsItem[]) => this.putMany('news', n);
   getAllAssets = () => this.all<AssetInfo>('assets');
   putAssets = (a: AssetInfo[]) => this.putMany('assets', a);
+  getAllEconomic = () => this.all<EconomicSeries>('economic');
+  putEconomic = (s: EconomicSeries[]) => this.putMany('economic', s);
+  getAllFundamentals = () => this.all<FinancialStatement>('fundamentals');
+  putFundamentals = (s: FinancialStatement[]) => this.putMany('fundamentals', s);
   listReports = () => this.all<SavedReport>('reports');
   putReport = (r: SavedReport) => this.putMany('reports', [r]);
   deleteReport = (id: string) => {
@@ -183,7 +200,7 @@ export class MemoryStore implements ApexStore {
     return this.putMany('settings', [{ key, value }]);
   }
   deleteDataset(id: string): Promise<void> {
-    for (const s of ['prices', 'news', 'assets'] as StoreName[]) {
+    for (const s of ['prices', 'news', 'assets', 'economic', 'fundamentals'] as StoreName[]) {
       for (const [k, v] of this.maps[s]) if ((v as { provenance?: { datasetId?: string } }).provenance?.datasetId === id) this.maps[s].delete(k);
     }
     this.maps.datasets.delete(id);

@@ -1,6 +1,6 @@
 # APEX — Autonomous Market Intelligence & Quantitative Research System
 
-APEX is a browser-only financial research terminal. It analyses market, news and asset data **that you import**, combines the output of several independent analytical engines, and produces explainable research reports that show the evidence for a view, the evidence against it, where the engines disagree, and what the analysis cannot tell you.
+APEX is a browser-only financial research terminal. It analyses market, news, macroeconomic and company-filing data **that you import**, combines the output of several independent analytical engines, and produces explainable research reports that show the evidence for a view, the evidence against it, where the engines disagree, and what the analysis cannot tell you.
 
 It runs entirely in the browser, is hosted on GitHub Pages, and uses **no external APIs, no backend and no paid services**.
 
@@ -15,27 +15,29 @@ It runs entirely in the browser, is hosted on GitHub Pages, and uses **no extern
 5. Point-in-time analysis. Engines only see data available at the selected **as-of** date, so you can replay the past without look-ahead.
 6. Engines may disagree. The Decision engine reports conflicts instead of forcing one answer.
 
-## What works today (v0.1.0)
+## What works today (v0.2.0)
 
 | # | Module | Status |
 |---|---|---|
 | 1 | Market Intelligence: trend, volatility regime, unusual moves, relative volume, breadth, sectors, correlations, regime-shift flags, benchmark-relative strength | active |
 | 2 | News Intelligence: event classification, entity linking, **duplicate-story clustering**, impact potential, time sensitivity, same-day price reaction | active |
 | 3 | Sentiment Intelligence: finance lexicon, negation, intensifiers, contrast clauses ("but", "despite"), forward-looking weighting, uncertainty | active |
+| 4 | Economic Intelligence: point-in-time indicators with revisions, surprises vs consensus, growth/inflation regime and its history, policy stance, real rate, yield curve, estimated release calendar, **release-day sensitivity of each asset** (event study), regime-conditional returns | active |
 | 5 | Technical Intelligence: SMA/EMA, RSI, MACD, Bollinger, ATR, ADX, VWAP, OBV, stochastics, relative volume, support/resistance, candlesticks, breakouts, multi-timeframe | active |
+| 6 | Fundamental Intelligence: trailing-twelve-month growth, margins, cash flow, earnings quality, leverage, ROE/ROIC, valuation at the as-of price, Piotroski F-score, peer percentiles, restatement-aware filings | active |
 | 10 | Risk Intelligence: volatility, drawdown, historical and Gaussian VaR, Expected Shortfall, skew/kurtosis, beta, liquidity | active |
 | 12 | Decision Intelligence: evidence balance, supporting vs conflicting evidence, engine disagreement, evidence quality, completeness, freshness, horizon framing | active |
 | 16 | Research Assistant: a deterministic, rule-based question interpreter that answers from engine output | active |
-| 4, 6–9, 11, 13–15 | Economic, Fundamental, Quantitative, Pattern Discovery, Cross-Market, Prediction (calibrated), Backtesting, Paper Trading, Portfolio | planned. Their pages describe scope and show no placeholder numbers. |
+| 7–9, 11, 13–15 | Quantitative, Pattern Discovery, Cross-Market, Prediction (calibrated), Backtesting, Paper Trading, Portfolio | planned. Their pages describe scope and show no placeholder numbers. |
 
-The UI also includes the Overview, Markets, News Center (with a live sentiment/event probe), Technical Lab (synchronised price/RSI/MACD charts), Research Scenarios (full decision report, Markdown/JSON export, research memory), Risk Center, Data Center and Settings pages. A command bar (`/`) accepts input like `NWSC TECH`.
+The UI also includes the Overview, Markets, News Center (with a live sentiment/event probe), Economic Center (regime, indicators, release calendar, sensitivity heatmap), Fundamentals (metrics, statements, Piotroski breakdown, peer table), Technical Lab (synchronised price/RSI/MACD charts), Research Scenarios (full decision report, Markdown/JSON export, research memory), Risk Center, Data Center and Settings pages. A command bar (`/`) accepts input like `NWSC TECH`.
 
 ## Quick start
 
 ```bash
 npm install
 npm run dev        # http://localhost:5173
-npm test           # 90 unit, statistical and integration tests
+npm test           # 127 unit, statistical and integration tests
 npm run build      # static site in dist/
 ```
 
@@ -48,6 +50,8 @@ APEX detects the dataset type from its columns. Templates can be downloaded in t
 - **Prices**: `date, close` are required; `symbol, open, high, low, adj_close, volume` are optional. If `adj_close` is present, OHLC is back-adjusted.
 - **News**: `published_at, headline` are required; `source, body, symbols, url` are optional.
 - **Assets**: `symbol, name` are required; `asset_class, sector, industry, aliases` are optional. Aliases improve news linking.
+- **Economic**: `indicator, value` and `period` and/or `released_at` are required; `consensus, unit, frequency, region` are optional. One row per release; a revision is a new row with a later `released_at`. Values are used only after `released_at`.
+- **Fundamentals**: `symbol, period_end` and at least one of `revenue, net_income, total_assets` are required; `filed_at`, `fiscal_period`, `period_type` and the other statement lines are optional. Statements are used only after `filed_at`; a restatement is a new row with a later `filed_at`.
 
 Every import is validated (dates, missing values, OHLC consistency, duplicates, gaps, extreme moves), normalised to UTC and sorted, stamped with provenance, and stored in IndexedDB in **your browser only**.
 

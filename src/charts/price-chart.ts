@@ -139,3 +139,34 @@ export function renderLineChart(el: HTMLElement, points: { t: number; v: number 
   c.timeScale().fitContent();
   return { destroy: () => c.remove() };
 }
+
+export interface LineSeriesSpec {
+  name: string;
+  color: string;
+  points: { t: number; v: number }[];
+}
+
+/**
+ * Several series sharing one value axis (only use for series in the same unit).
+ * The caller renders the legend; a dotted zero line is drawn when `zeroLine` is set.
+ */
+export function renderMultiLineChart(el: HTMLElement, series: LineSeriesSpec[], height = 200, zeroLine = false): { destroy(): void } {
+  const c = baseChart(el, height);
+  series.forEach((spec, i) => {
+    const s = c.addLineSeries({ color: spec.color, lineWidth: 2, priceLineVisible: false, lastValueVisible: true, title: spec.name });
+    s.setData(spec.points.filter((p) => Number.isFinite(p.v)).map((p) => ({ time: ts(p.t), value: p.v })));
+    if (zeroLine && i === 0) s.createPriceLine({ price: 0, color: THEME.muted, lineWidth: 1, lineStyle: LineStyle.Dotted, axisLabelVisible: false, title: '' });
+  });
+  c.timeScale().fitContent();
+  return { destroy: () => c.remove() };
+}
+
+/** Line chart without area fill, for levels such as an economic indicator. */
+export function renderLevelChart(el: HTMLElement, points: { t: number; v: number }[], color = THEME.amber, height = 200, reference?: { value: number; title: string }): { destroy(): void } {
+  const c = baseChart(el, height);
+  const s = c.addLineSeries({ color, lineWidth: 2, priceLineVisible: false, pointMarkersVisible: points.length < 80 });
+  s.setData(points.filter((p) => Number.isFinite(p.v)).map((p) => ({ time: ts(p.t), value: p.v })));
+  if (reference) s.createPriceLine({ price: reference.value, color: THEME.muted, lineWidth: 1, lineStyle: LineStyle.Dotted, axisLabelVisible: true, title: reference.title });
+  c.timeScale().fitContent();
+  return { destroy: () => c.remove() };
+}

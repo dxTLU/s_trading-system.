@@ -246,3 +246,18 @@ th.sortable.active { color: var(--amber); }
 .toast.error { border-left-color: var(--down); }
 .fatal { padding: 40px; }
 .fatal pre { white-space: pre-wrap; color: var(--down); }
+
+/* Economic Center */
+.rg-strip { display: flex; gap: 2px; flex-wrap: nowrap; overflow-x: auto; padding: 2px 0; }
+.rg-cell { flex: 1 0 14px; min-width: 14px; height: 22px; display: flex; align-items: center; justify-content: center; font: 700 10.5px var(--mono); color: var(--text); background: var(--panel2); border: 1px solid var(--line2); border-radius: 2px; cursor: default; }
+.rg-cell.rg-dim { color: var(--dim); background: var(--bg2); }
+.rg-cell:hover { border-color: var(--amber); }
+.chart-legend { display: flex; gap: 14px; font: 11px var(--mono); color: var(--muted); margin: 10px 0 4px; }
+.chart-legend i { display: inline-block; width: 14px; height: 2px; vertical-align: middle; margin-right: 6px; }
+.tbl .cur { font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
+.heat a { color: inherit; }
+.heat td { min-width: 52px; }
+.fin-tbl td.label { color: var(--muted); white-space: nowrap; }
+.fin-tbl tr.sep td { border-top: 1px solid var(--line2); }
+.pct-bar { display: inline-block; width: 70px; height: 6px; background: var(--line2); position: relative; vertical-align: middle; margin-right: 6px; border-radius: 3px; overflow: hidden; }
+.pct-bar i { position: absolute; left: 0; top: 0; bottom: 0; background: var(--amber); border-radius: 3px; }
