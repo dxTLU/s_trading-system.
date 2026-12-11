@@ -1,0 +1,66 @@
+# APEX — Autonomous Market Intelligence & Quantitative Research System
+
+APEX is a browser-only financial research terminal. It analyses market, news and asset data **that you import**, combines the output of several independent analytical engines, and produces explainable research reports that show the evidence for a view, the evidence against it, where the engines disagree, and what the analysis cannot tell you.
+
+It runs entirely in the browser, is hosted on GitHub Pages, and uses **no external APIs, no backend and no paid services**.
+
+> Research software. Not investment advice. No real-money execution.
+
+## Principles
+
+1. No fake market data presented as real. The built-in demo is fictional, tagged `synthetic` on every record, and bannered in the UI.
+2. No fabricated accuracy. Nothing unvalidated is shown as a probability or hit rate. Bias labels describe the evidence, not a forecast with known accuracy.
+3. No API dependencies. All computation is local.
+4. Every conclusion is traceable: each evidence item carries its engine, method, data date and dataset/news references.
+5. Point-in-time analysis. Engines only see data available at the selected **as-of** date, so you can replay the past without look-ahead.
+6. Engines may disagree. The Decision engine reports conflicts instead of forcing one answer.
+
+## What works today (v0.1.0)
+
+| # | Module | Status |
+|---|---|---|
+| 1 | Market Intelligence: trend, volatility regime, unusual moves, relative volume, breadth, sectors, correlations, regime-shift flags, benchmark-relative strength | active |
+| 2 | News Intelligence: event classification, entity linking, **duplicate-story clustering**, impact potential, time sensitivity, same-day price reaction | active |
+| 3 | Sentiment Intelligence: finance lexicon, negation, intensifiers, contrast clauses ("but", "despite"), forward-looking weighting, uncertainty | active |
+| 5 | Technical Intelligence: SMA/EMA, RSI, MACD, Bollinger, ATR, ADX, VWAP, OBV, stochastics, relative volume, support/resistance, candlesticks, breakouts, multi-timeframe | active |
+| 10 | Risk Intelligence: volatility, drawdown, historical and Gaussian VaR, Expected Shortfall, skew/kurtosis, beta, liquidity | active |
+| 12 | Decision Intelligence: evidence balance, supporting vs conflicting evidence, engine disagreement, evidence quality, completeness, freshness, horizon framing | active |
+| 16 | Research Assistant: a deterministic, rule-based question interpreter that answers from engine output | active |
+| 4, 6–9, 11, 13–15 | Economic, Fundamental, Quantitative, Pattern Discovery, Cross-Market, Prediction (calibrated), Backtesting, Paper Trading, Portfolio | planned. Their pages describe scope and show no placeholder numbers. |
+
+The UI also includes the Overview, Markets, News Center (with a live sentiment/event probe), Technical Lab (synchronised price/RSI/MACD charts), Research Scenarios (full decision report, Markdown/JSON export, research memory), Risk Center, Data Center and Settings pages. A command bar (`/`) accepts input like `NWSC TECH`.
+
+## Quick start
+
+```bash
+npm install
+npm run dev        # http://localhost:5173
+npm test           # 90 unit, statistical and integration tests
+npm run build      # static site in dist/
+```
+
+Open the app and either **Load synthetic demo** or import your own files in the **Data Center**.
+
+### Import formats (CSV or JSON)
+
+APEX detects the dataset type from its columns. Templates can be downloaded in the Data Center.
+
+- **Prices**: `date, close` are required; `symbol, open, high, low, adj_close, volume` are optional. If `adj_close` is present, OHLC is back-adjusted.
+- **News**: `published_at, headline` are required; `source, body, symbols, url` are optional.
+- **Assets**: `symbol, name` are required; `asset_class, sector, industry, aliases` are optional. Aliases improve news linking.
+
+Every import is validated (dates, missing values, OHLC consistency, duplicates, gaps, extreme moves), normalised to UTC and sorted, stamped with provenance, and stored in IndexedDB in **your browser only**.
+
+## Deployment
+
+`.github/workflows/ci-pages.yml` typechecks, tests and builds on every push. On the default branch it deploys `dist/` to GitHub Pages. Enable it under **Settings → Pages → Source: GitHub Actions**. The build uses a relative base path, so it works under any repository URL.
+
+GitHub Pages hosts static files only. It cannot run a shared backend or keep API keys secret, and browser storage is per user and per device.
+
+## Documentation
+
+- [docs/architecture.md](docs/architecture.md): layers, data flow, engine contract, look-ahead protection
+- [docs/methodology.md](docs/methodology.md): how each engine reaches its conclusions, and the known limitations
+- [docs/risk-methodology.md](docs/risk-methodology.md): risk measures and the risk-level rules
+- [docs/data-dictionary.md](docs/data-dictionary.md): record types and import columns
+- [docs/development-roadmap.md](docs/development-roadmap.md): stages 1–10 and what comes next
