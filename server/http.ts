@@ -182,10 +182,14 @@ export function createApexServer(deps: AppDeps): ApexServer {
     const sub = poller.subscribe(parsed.symbols);
     const wanted = new Set(sub.accepted);
     let closed = false;
+    // Pushes wait until `hello` has gone out: the first fetch for a new client
+    // emits a batch, and `hello` already carries the latest quotes.
+    let helloSent = false;
     const send = (msg: StreamMessage) => {
       if (!closed) res.write(`event: ${msg.type}\ndata: ${JSON.stringify(msg)}\n\n`);
     };
     const off = poller.onQuotes((batch, status) => {
+      if (!helloSent) return;
       const q = batch.quotes.filter((x) => wanted.has(x.symbol));
       const errs = batch.errors.filter((x) => wanted.has(x.symbol));
       if (q.length || errs.length) send({ type: 'quotes', quotes: q, errors: errs, status });
@@ -210,6 +214,7 @@ export function createApexServer(deps: AppDeps): ApexServer {
     await withTimeout(poller.ensure(sub.accepted), FIRST_QUOTE_WAIT_MS);
     const latest = poller.latest(sub.accepted);
     send({ type: 'hello', quotes: latest.quotes, errors: [...latest.errors, ...rejectedErrors([...parsed.rejected, ...sub.rejected])], status: poller.status() });
+    helloSent = true;
   }
 
   async function serveStatic(req: http.IncomingMessage, res: http.ServerResponse, url: URL): Promise<void> {
@@ -290,8 +295,15 @@ export function createApexServer(deps: AppDeps): ApexServer {
     close: () =>
       new Promise<void>((resolve) => {
         for (const s of [...streams]) s.end();
-        server.close(() => resolve());
-        server.closeIdleConnections?.();
+        // Ended streams leave keep-alive sockets that are not idle yet; without the
+        // forced close, server.close() would wait for the keep-alive timeout.
+        const force = setTimeout(() => server.closeAllConnections(), 1000);
+        force.unref();
+        server.close(() => {
+          clearTimeout(force);
+          resolve();
+        });
+        server.closeIdleConnections();
       }),
   };
 }

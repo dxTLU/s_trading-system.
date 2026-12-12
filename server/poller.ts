@@ -124,10 +124,17 @@ export class QuotePoller {
     return Math.ceil(symbolCount / Math.max(1, this.opts.provider.info.symbolsPerRequest));
   }
 
-  /** Shortest interval that keeps `symbolCount` symbols within the request budget. */
+  /**
+   * Shortest interval that keeps `symbolCount` symbols within the request budget.
+   * The budget is a sliding 60 s window and a poll is indivisible, so only whole
+   * polls fit: 12 requests per poll with 30/min allows 2 polls a minute (every
+   * 30 s), not 2.5. A poll larger than the whole budget gets one window per poll.
+   */
   baseIntervalMs(symbolCount = this.activeSymbols().length): number {
     if (symbolCount === 0) return this.opts.refreshMs;
-    const budgetMs = Math.ceil((this.requestsFor(symbolCount) * WINDOW_MS) / this.budgetPerMinute);
+    const req = this.requestsFor(symbolCount);
+    const pollsPerWindow = Math.floor(this.budgetPerMinute / req);
+    const budgetMs = pollsPerWindow >= 1 ? Math.ceil(WINDOW_MS / pollsPerWindow) : Math.ceil((req * WINDOW_MS) / this.budgetPerMinute);
     return Math.max(this.opts.refreshMs, budgetMs);
   }
 
