@@ -4,7 +4,6 @@ APEX is a browser-only financial research terminal. It analyses market, news, ma
 
 It runs entirely in the browser, is hosted on GitHub Pages, and uses **no external APIs, no backend and no paid services**.
 
-> Research software. Not investment advice. No real-money execution.
 
 ## Principles
 
