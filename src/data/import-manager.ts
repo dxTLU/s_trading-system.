@@ -29,6 +29,8 @@ export interface ImportOptions {
   useAdjusted?: boolean;
   synthetic?: boolean;
   importedAt?: number;
+  /** Provenance source to record instead of `file:<fileName>`, e.g. "backend:yahoo". */
+  source?: string;
 }
 
 export interface PriceImportResult {
@@ -67,7 +69,7 @@ export class ImportError extends Error {}
 
 function makeProvenance(opts: ImportOptions, datasetId: string, importedAt: number): Provenance {
   return {
-    source: `${opts.synthetic ? 'synthetic' : 'file'}:${opts.fileName}`,
+    source: opts.source ?? `${opts.synthetic ? 'synthetic' : 'file'}:${opts.fileName}`,
     datasetId,
     importedAt,
     synthetic: !!opts.synthetic,

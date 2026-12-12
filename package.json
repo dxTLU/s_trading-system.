@@ -1,25 +1,32 @@
 {
   "name": "apex",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
-  "description": "APEX — Autonomous Market Intelligence & Quantitative Research System (browser-only, API-free)",
+  "description": "APEX \u2014 Autonomous Market Intelligence & Quantitative Research System (browser app + optional free live-data backend)",
   "type": "module",
   "license": "MIT",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
+    "server": "node server/main.ts",
+    "server:sim": "node server/main.ts --provider=simulated",
+    "start": "node server/main.ts --static=dist",
     "test": "vitest run",
     "test:watch": "vitest",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit && tsc -p server --noEmit"
   },
   "dependencies": {
     "lightweight-charts": "^4.2.3"
   },
   "devDependencies": {
+    "@types/node": "^22.20.8",
     "fake-indexeddb": "^6.2.9",
     "typescript": "^7.0.2",
     "vite": "^8.4.2",
     "vitest": "^5.1.2"
+  },
+  "engines": {
+    "node": ">=22.18"
   }
 }

@@ -21,6 +21,7 @@ export const marketsPage: Page = {
   title: 'Markets — Asset & Sector Analysis',
   short: 'Markets',
   modules: [1],
+  liveRefresh: true,
   render(el, { app, navigate, refresh }) {
     if (!app.hasData) {
       el.innerHTML = emptyState('No market data', 'Import price data in the Data Center.', '<button class="btn" data-go="data">Open Data Center</button>');

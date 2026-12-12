@@ -52,8 +52,9 @@ export function renderReport(r: DecisionReport): string {
 export const predictionsPage: Page = {
   id: 'predictions',
   title: 'Research Scenarios — Decision Intelligence',
-  short: 'Predictions',
-  modules: [11, 12],
+  short: 'Scenarios',
+  modules: [12],
+  liveRefresh: true,
   render(el, { app, navigate }) {
     const params = new URLSearchParams(location.hash.split('?')[1] ?? '');
     const saved = params.get('report') ? app.reports.find((x) => x.id === params.get('report')) : undefined;
