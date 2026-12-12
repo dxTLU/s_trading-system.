@@ -8,6 +8,7 @@ APEX is organised in five layers. Each analytical engine is an independent, pure
 | Intelligence | Analytical engines | `src/engines/*`, `src/analytics/*`, `src/assistant/*` |
 | Coordination | Engine registry, dependency ordering, point-in-time context, caching, event bus | `src/core/` |
 | Data | Import, validation, normalisation, storage, synthetic demo | `src/data/` |
+| Live data (optional) | Backend polling free sources; browser feed client; provisional-bar merge | `server/`, `src/live/` |
 | Validation | Tests, look-ahead checks, audit log | `tests/`, `IntelligenceCoordinator`, `src/core/logging.ts` |
 
 ## Data flow
@@ -29,6 +30,22 @@ File (CSV/JSON) ─► import-manager ─► validation ─► normalisation ─
                                                 ▼
                                    AnalysisRun ─► pages / assistant / saved reports
 ```
+
+### Live data
+
+```
+Yahoo / Stooq / Finnhub ◄─HTTPS─ server/poller.ts (one poll for all clients, request budget, backoff)
+                                        │ LiveQuote batches
+                                server/http.ts ─► /api/stream (SSE) · /api/quotes · /api/history
+                                        │
+             browser: src/live/live-feed.ts (stream, falls back to polling)
+                                        │ changed quotes
+             ApexApplication.applyLiveQuotes() ─► live-bars.mergeRefusal / mergeQuote
+                                        │ snapshot with today's provisional bar
+                             IntelligenceCoordinator.analyse()
+```
+
+The live overlay is applied to the in-memory snapshot only. Provisional bars are never written to IndexedDB, and history downloaded from the backend goes through the same import pipeline as a file. The wire types live in `src/live/protocol.ts`, which has no imports so that Node can load it directly. Details: [live-data.md](live-data.md).
 
 ## The engine contract
 

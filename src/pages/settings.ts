@@ -43,7 +43,7 @@ export const settingsPage: Page = {
         `<ol class="small">
           <li>No fake market data presented as real — synthetic data is tagged at the record level and bannered in the UI.</li>
           <li>No fabricated accuracy — no probability or hit-rate is shown for unvalidated methods.</li>
-          <li>No external APIs — all computation happens in this browser.</li>
+          <li>All analysis runs in this browser. The only network access is the optional live-data backend, used only after you press Connect on the Live page. It fetches free market quotes and history, and any API key stays on that backend.</li>
           <li>No real-money trading.</li>
           <li>Every conclusion lists its evidence, method, data date and dataset reference.</li>
           <li>Point-in-time analysis — engines only see data up to the as-of date.</li>
