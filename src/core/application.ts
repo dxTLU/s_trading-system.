@@ -1,12 +1,15 @@
 import { EventBus } from './event-bus';
 import { ModuleRegistry } from './module-registry';
 import { IntelligenceCoordinator, type AnalysisRun, type DataSnapshot } from './intelligence-coordinator';
-import { mergeConfig, type ApexConfig } from './configuration';
+import { mergeConfig, type ApexConfig, type LiveSettings } from './configuration';
 import { logger } from './logging';
 import type { AssetInfo, NewsItem, PriceSeries } from './types';
 import { economicAsOf } from '../data/point-in-time';
 import type { ApexStore, SavedReport } from '../data/database';
-import { importText, type ImportOptions, type ImportResult, type DatasetMeta } from '../data/import-manager';
+import { importPrices, importText, type ImportOptions, type ImportResult, type DatasetMeta } from '../data/import-manager';
+import type { HistoryRange, LiveQuote } from '../live/protocol';
+import type { LiveFeed } from '../live/live-feed';
+import { historyToRecords, mergeQuote, mergeRefusal } from '../live/live-bars';
 import { generateDemoDataset } from '../data/datasets/synthetic-demo';
 import { marketEngine, analyseMarket, type MarketOverview } from '../engines/market';
 import { technicalEngine } from '../engines/technical';
@@ -40,7 +43,14 @@ export interface AppEvents extends Record<string, unknown> {
   'asof:changed': { asOf: number };
   'symbol:changed': { symbol: string };
   'config:changed': ApexConfig;
+  /** New live quotes arrived. `merged` lists symbols whose analysis data changed as a result. */
+  'live:updated': { symbols: string[]; merged: string[] };
   notify: { level: 'info' | 'warning' | 'error'; message: string };
+}
+
+export interface BackendImportResult {
+  imported: { symbol: string; bars: number; warnings: number }[];
+  failed: { symbol: string; error: string }[];
 }
 
 /** Everything the Economic Center shows, computed point-in-time at the app's as-of date. */
@@ -66,8 +76,18 @@ export class ApexApplication {
   config: ApexConfig = mergeConfig(undefined);
   datasets: DatasetMeta[] = [];
   reports: SavedReport[] = [];
-  private snapshot: DataSnapshot = { prices: new Map(), news: [], assets: new Map(), economic: [], fundamentals: [], version: 0 };
+  /** Data as stored. */
+  private base: DataSnapshot = { prices: new Map(), news: [], assets: new Map(), economic: [], fundamentals: [], version: 0 };
+  /** Data as analysed: `base` plus provisional live bars, when merging is on. */
+  private snapshot: DataSnapshot = this.base;
+  private versionCounter = 0;
   private macroCache: { key: string; value: MacroOverview } | null = null;
+  /** Client for the optional live-data backend (browser only). */
+  live: LiveFeed | null = null;
+  /** Latest live quote per symbol. */
+  readonly liveQuotes = new Map<string, LiveQuote>();
+  /** Per symbol: null when the live quote is merged into the analysis, else the reason it is not. */
+  readonly liveMerge = new Map<string, string | null>();
   /** Fixed as-of time, or null to follow the latest available data. */
   private fixedAsOf: number | null = null;
   symbol: string | null = null;
@@ -110,14 +130,15 @@ export class ApexApplication {
       this.store.listDatasets(),
       this.store.listReports(),
     ]);
-    this.snapshot = {
+    this.base = {
       prices: new Map(prices.map((p) => [p.symbol, p])),
       news: news.sort((a, b) => a.publishedAt - b.publishedAt),
       assets: new Map(assets.map((a) => [a.symbol, a])),
       economic: economic.sort((a, b) => a.id.localeCompare(b.id)),
       fundamentals: fundamentals.sort((a, b) => a.symbol.localeCompare(b.symbol) || a.periodEnd - b.periodEnd || a.filedAt - b.filedAt),
-      version: this.snapshot.version + 1,
+      version: ++this.versionCounter,
     };
+    this.snapshot = this.withLiveOverlay(this.base);
     this.macroCache = null;
     this.datasets = datasets.sort((a, b) => b.importedAt - a.importedAt);
     this.reports = reports.sort((a, b) => b.createdAt - a.createdAt);
@@ -294,6 +315,120 @@ export class ApexApplication {
     await this.store.putSetting('config', cfg);
     this.registerEngines();
     this.bus.emit('config:changed', cfg);
+  }
+
+  /* ---------------- live data ---------------- */
+
+  /**
+   * Overlay live quotes on stored data as provisional bars for the current session.
+   * Stored data is never modified; refusals (synthetic/real mix, implausible jump,
+   * stale history) are recorded in `liveMerge` and shown on the Live page.
+   */
+  private withLiveOverlay(base: DataSnapshot): DataSnapshot {
+    this.liveMerge.clear();
+    if (!this.liveQuotes.size) return base;
+    if (!this.config.live.merge) {
+      for (const s of this.liveQuotes.keys()) this.liveMerge.set(s, 'Merging live prices into the analysis is switched off.');
+      return base;
+    }
+    const prices = new Map(base.prices);
+    for (const [sym, q] of this.liveQuotes) {
+      const series = base.prices.get(sym);
+      const refusal = mergeRefusal(series, q);
+      this.liveMerge.set(sym, refusal);
+      if (refusal || !series) continue;
+      prices.set(sym, { ...series, bars: mergeQuote(series.bars, q), live: { provider: q.provider, delayed: q.delayed, quoteTime: q.marketTime, receivedAt: q.receivedAt } });
+    }
+    return { ...base, prices };
+  }
+
+  /** Receive changed quotes from the live feed. */
+  applyLiveQuotes(quotes: LiveQuote[]): void {
+    if (!quotes.length) return;
+    for (const q of quotes) this.liveQuotes.set(q.symbol, q);
+    const next = this.withLiveOverlay(this.base);
+    const merged = quotes.map((q) => q.symbol).filter((s) => this.liveMerge.get(s) === null);
+    if (merged.length) {
+      this.snapshot = { ...next, version: ++this.versionCounter };
+      this.macroCache = null;
+    }
+    this.bus.emit('live:updated', { symbols: quotes.map((q) => q.symbol), merged });
+  }
+
+  /** Forget live quotes (e.g. when the feed stops) and return to stored data only. */
+  clearLiveQuotes(): void {
+    if (!this.liveQuotes.size) return;
+    this.liveQuotes.clear();
+    this.snapshot = { ...this.withLiveOverlay(this.base), version: ++this.versionCounter };
+    this.macroCache = null;
+    this.bus.emit('live:updated', { symbols: [], merged: [] });
+  }
+
+  /** Save live settings and (re)start or stop the feed accordingly. */
+  async saveLiveSettings(live: LiveSettings): Promise<void> {
+    const mergeChanged = live.merge !== this.config.live.merge;
+    this.config = { ...this.config, live };
+    await this.store.putSetting('config', this.config);
+    if (mergeChanged) {
+      this.snapshot = { ...this.withLiveOverlay(this.base), version: ++this.versionCounter };
+      this.macroCache = null;
+      this.bus.emit('live:updated', { symbols: [...this.liveQuotes.keys()], merged: [...this.liveQuotes.keys()] });
+    }
+    this.syncLiveFeed();
+  }
+
+  /** Start, restart or stop the feed to match the saved settings. */
+  syncLiveFeed(): void {
+    if (!this.live) return;
+    const { enabled, url, symbols } = this.config.live;
+    if (enabled && symbols.length) this.live.start(url, symbols);
+    else {
+      this.live.stop();
+      this.clearLiveQuotes();
+    }
+  }
+
+  /**
+   * Fetch daily history for `symbols` from the backend and store it through the
+   * normal import pipeline (validation, adjustment, provenance "backend:<provider>").
+   * A still-forming session is dropped; live quotes supply it instead.
+   */
+  async importBackendHistory(symbols: string[], range: HistoryRange = '5y'): Promise<BackendImportResult> {
+    const out: BackendImportResult = { imported: [], failed: [] };
+    if (!this.live) {
+      out.failed = symbols.map((symbol) => ({ symbol, error: 'Live backend client unavailable.' }));
+      return out;
+    }
+    for (const symbol of symbols) {
+      try {
+        const h = await this.live.history(symbol, range, this.config.live.url);
+        const { headers, records, droppedPartial } = historyToRecords(h);
+        const res = importPrices(headers, records, {
+          fileName: `${symbol} daily ${range} (${h.provider})`,
+          defaultSymbol: symbol,
+          synthetic: h.synthetic,
+          source: `backend:${h.provider}`,
+          useAdjusted: true,
+        });
+        if (droppedPartial) res.report.issues.unshift({ severity: 'info', message: `${symbol}: the current session is still trading, so it was not stored; live quotes provide it.` });
+        // Replace this symbol's previous backend download rather than accumulating datasets.
+        for (const d of this.datasets)
+          if (d.kind === 'prices' && d.source.startsWith('backend:') && d.symbols.length === 1 && d.symbols[0] === symbol) await this.store.deleteDataset(d.id);
+        await this.store.putPrices(res.series);
+        await this.store.putDataset({ ...res.meta, notes: `Downloaded from the live backend (${h.provider}${h.exchange ? `, ${h.exchange}` : ''}${h.currency ? `, ${h.currency}` : ''}).` });
+        const existing = this.base.assets.get(symbol);
+        const provenance = res.series[0]?.provenance;
+        if (provenance && (!existing || existing.provenance.source.startsWith('backend:')))
+          await this.store.putAssets([{ symbol, name: h.name ?? symbol, assetClass: h.assetClass ?? 'other', provenance }]);
+        out.imported.push({ symbol, bars: res.meta.recordCount, warnings: res.meta.validation.warnings });
+        logger.info('live', `imported ${res.meta.recordCount} daily bars for ${symbol} from ${h.provider}`);
+      } catch (e) {
+        out.failed.push({ symbol, error: (e as Error).message });
+        logger.warn('live', `history import for ${symbol} failed: ${(e as Error).message}`);
+      }
+    }
+    await this.reload();
+    return out;
   }
 
   async toggleWatch(symbol: string): Promise<void> {

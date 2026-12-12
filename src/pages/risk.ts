@@ -14,6 +14,7 @@ export const riskPage: Page = {
   title: 'Risk Center — Risk Intelligence',
   short: 'Risk Center',
   modules: [10],
+  liveRefresh: true,
   render(el, { app, navigate }) {
     const run = app.analyse();
     if (!run) {

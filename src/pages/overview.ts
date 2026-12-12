@@ -9,12 +9,13 @@ export const overviewPage: Page = {
   title: 'Overview — Global Market Intelligence',
   short: 'Overview',
   modules: [1, 2, 12],
+  liveRefresh: true,
   render(el, { app, navigate }) {
     if (!app.hasData) {
       el.innerHTML = emptyState(
         'No data loaded',
-        'APEX analyses data you import — it does not fetch anything from the internet. Import CSV/JSON price and news files in the Data Center, or load the clearly-labelled synthetic demo to explore.',
-        `<div class="row gap"><button class="btn primary" data-act="demo">Load synthetic demo</button><button class="btn" data-go="data">Open Data Center</button></div>`,
+        'APEX analyses data you import, and fetches nothing from the internet unless you connect the optional live backend. Import CSV/JSON price and news files in the Data Center, download real daily history and stream quotes on the Live page, or load the clearly-labelled synthetic demo to explore.',
+        `<div class="row gap"><button class="btn primary" data-act="demo">Load synthetic demo</button><button class="btn" data-go="data">Open Data Center</button><button class="btn" data-go="live">Connect live data</button></div>`,
       );
       el.querySelector('[data-act=demo]')?.addEventListener('click', async () => {
         await app.loadDemo();

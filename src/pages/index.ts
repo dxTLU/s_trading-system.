@@ -11,11 +11,13 @@ import { settingsPage } from './settings';
 import { plannedPage } from './planned';
 import { economicPage } from './economic';
 import { fundamentalsPage } from './fundamentals';
+import { livePage } from './live';
 
 /** Navigation order follows the APEX specification. */
 export const PAGES: Page[] = [
   overviewPage,
   marketsPage,
+  livePage,
   newsPage,
   economicPage,
   technicalPage,

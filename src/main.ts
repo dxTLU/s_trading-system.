@@ -7,10 +7,12 @@ import { PAGES, PLANNED_IDS } from './pages';
 import type { PageContext } from './pages/types';
 import { esc, syntheticBanner } from './components/ui';
 import { formatDate } from './utils/time';
+import { LiveFeed } from './live/live-feed';
 
 const PAGE_ALIASES: Record<string, string> = {
   TECH: 'technical', TA: 'technical', GP: 'technical', RISK: 'risk', NEWS: 'news', N: 'news', DES: 'predictions', REP: 'predictions', REPORT: 'predictions',
   MKT: 'markets', MARKETS: 'markets', OV: 'overview', HOME: 'overview', DATA: 'data', ASK: 'assistant', HELP: 'assistant', SET: 'settings',
+  LIVE: 'live', RT: 'live', QUOTE: 'live', ML: 'ml', PRED: 'ml', PROB: 'ml',
 };
 
 async function boot(): Promise<void> {
@@ -18,12 +20,19 @@ async function boot(): Promise<void> {
   const store = await openStore();
   const app = new ApexApplication(store);
   await app.init();
+  const feed = new LiveFeed({
+    fetch: (url, init) => fetch(url, init),
+    createEventSource: typeof EventSource !== 'undefined' ? (url) => new EventSource(url) : undefined,
+    pageUrl: location.href,
+  });
+  app.live = feed;
 
   root.innerHTML = `
     <header class="topbar">
       <div class="brand"><span class="logo">APEX</span><span class="tag">Market Intelligence & Quantitative Research</span></div>
       <form class="cmd" id="cmd" autocomplete="off"><span class="prompt">›</span><input id="cmd-in" list="cmd-list" placeholder="Symbol or command (e.g. NWSC TECH) — press /"><datalist id="cmd-list"></datalist></form>
       <div class="asof"><label for="asof-in">AS OF</label><input type="date" id="asof-in"><button class="btn xs" id="asof-latest">LATEST</button></div>
+      <div id="live-badge"></div>
       <div id="data-badge"></div>
       <div class="clock" id="clock"></div>
     </header>
@@ -62,8 +71,31 @@ async function boot(): Promise<void> {
     $('data-badge').innerHTML = badge + (!app.asOfIsLatest ? ' <span class="badge info" title="Point-in-time mode: engines only see data up to this date">POINT-IN-TIME</span>' : '');
     $<HTMLDataListElement>('cmd-list').innerHTML = app.symbols.map((s) => `<option value="${s}">${esc(app.asset(s)?.name ?? '')}</option>`).join('') + PAGES.map((p) => `<option value="${p.short}">`).join('');
     const active = MODULES.filter((m) => m.status === 'active').length;
-    $('status').innerHTML = `<span>STORAGE ${app.store.kind === 'indexeddb' ? 'IndexedDB (local)' : 'memory (not persisted)'}</span><span>DATASETS ${app.datasets.length}</span><span>ASSETS ${app.symbols.length}</span><span>NEWS ${app.data.news.length}</span><span>ENGINES ${active}/16 ACTIVE</span><span>NO EXTERNAL APIS</span><span class="grow"></span><span>APEX v0.2.0 · research software, not investment advice</span>`;
+    const feed = app.live?.snapshot();
+    const net = feed && feed.state !== 'off' ? `LIVE BACKEND ${esc(feed.baseUrl || 'same origin')}` : 'NO EXTERNAL CONNECTIONS';
+    $('status').innerHTML = `<span>STORAGE ${app.store.kind === 'indexeddb' ? 'IndexedDB (local)' : 'memory (not persisted)'}</span><span>DATASETS ${app.datasets.length}</span><span>ASSETS ${app.symbols.length}</span><span>NEWS ${app.data.news.length}</span><span>ENGINES ${active}/16 ACTIVE</span><span>${net}</span><span class="grow"></span><span>APEX v0.3.0 · research software, not investment advice</span>`;
     $('banner').innerHTML = app.usesSyntheticData ? syntheticBanner() : '';
+    renderLiveBadge();
+  }
+
+  function renderLiveBadge(): void {
+    const s = app.live?.snapshot();
+    const el = $('live-badge');
+    if (!s || s.state === 'off') {
+      el.innerHTML = '';
+      return;
+    }
+    const secs = s.status ? Math.round(s.status.effectiveIntervalMs / 1000) : null;
+    const sim = s.status?.provider.synthetic;
+    const label =
+      s.state === 'streaming' || s.state === 'polling'
+        ? `${sim ? 'SIMULATED FEED' : 'LIVE'}${secs ? ` · ${secs}s` : ''}`
+        : s.state === 'connecting'
+          ? 'LIVE · CONNECTING'
+          : 'LIVE · OFFLINE';
+    const cls = s.state === 'error' ? 'down' : s.state === 'connecting' ? 'muted' : sim ? 'warn' : 'up';
+    const title = [s.status?.provider.label, s.state === 'polling' ? 'polling (stream unavailable)' : s.state, s.message, s.status?.intervalReason].filter(Boolean).join(' — ');
+    el.innerHTML = `<a class="badge ${cls} live-pill" data-go="live" title="${esc(title)}"><i class="pulse ${s.state === 'streaming' || s.state === 'polling' ? 'on' : ''}"></i>${esc(label)}</a>`;
   }
 
   function render(): void {
@@ -102,6 +134,26 @@ async function boot(): Promise<void> {
   app.bus.on('asof:changed', schedule);
   app.bus.on('symbol:changed', schedule);
   app.bus.on('config:changed', schedule);
+
+  // Live data: feed → application overlay → status pill and (opted-in) page refresh.
+  let lastFeedState = feed.snapshot().state;
+  feed.onUpdate((snap, changed) => {
+    app.applyLiveQuotes(changed);
+    renderLiveBadge();
+    if (snap.state !== lastFeedState) {
+      lastFeedState = snap.state;
+      if (snap.state === 'off') app.clearLiveQuotes();
+    }
+  });
+  app.bus.on('live:updated', ({ merged }) => {
+    const page = PAGES.find((p) => p.id === current);
+    if (!page?.liveRefresh || !merged.length) return;
+    // Do not pull the page out from under someone who is typing or choosing.
+    if (document.activeElement?.closest('#page input, #page select, #page textarea')) return;
+    schedule();
+  });
+  app.syncLiveFeed();
+
   app.bus.on('notify', ({ level, message }) => {
     const t = document.createElement('div');
     t.className = `toast ${level}`;

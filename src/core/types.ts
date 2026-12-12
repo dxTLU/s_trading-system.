@@ -61,6 +61,11 @@ export interface PriceBar {
   low: number;
   close: number;
   volume: number;
+  /**
+   * True while the session is still trading: the bar was built from live quotes,
+   * so its close is the latest price and its volume is partial. Never stored.
+   */
+  provisional?: boolean;
 }
 
 export interface PriceSeries {
@@ -68,6 +73,8 @@ export interface PriceSeries {
   /** Sorted ascending by `t`, no duplicate timestamps. */
   bars: PriceBar[];
   provenance: Provenance;
+  /** Present when the last bar is a provisional session built from live quotes. */
+  live?: { provider: string; delayed: boolean; quoteTime: number; receivedAt: number };
 }
 
 export interface NewsItem {

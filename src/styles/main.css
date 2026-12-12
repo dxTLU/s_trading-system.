@@ -261,3 +261,29 @@ th.sortable.active { color: var(--amber); }
 .fin-tbl tr.sep td { border-top: 1px solid var(--line2); }
 .pct-bar { display: inline-block; width: 70px; height: 6px; background: var(--line2); position: relative; vertical-align: middle; margin-right: 6px; border-radius: 3px; overflow: hidden; }
 .pct-bar i { position: absolute; left: 0; top: 0; bottom: 0; background: var(--amber); border-radius: 3px; }
+
+/* Live data (stage 10) */
+.live-pill { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; text-decoration: none !important; }
+.pulse { width: 6px; height: 6px; border-radius: 50%; background: currentColor; opacity: .35; }
+.pulse.on { opacity: 1; animation: pulse 2s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: .25; } }
+@media (prefers-reduced-motion: reduce) { .pulse.on { animation: none; } }
+.kv td .input { max-width: 100%; }
+
+/* ML Lab (stage 10) */
+.ml-chart { position: relative; }
+.ml-chart svg { display: block; width: 100%; height: auto; overflow: visible; }
+.ml-chart .axis { stroke: var(--line2); stroke-width: 1; }
+.ml-chart .grid { stroke: var(--line); stroke-width: 1; }
+.ml-chart .ref { stroke: var(--dim); stroke-width: 1; stroke-dasharray: 4 4; }
+.ml-chart text { fill: var(--muted); font: 10px var(--mono); }
+.ml-chart .hit { fill: transparent; cursor: crosshair; }
+.ml-chart .tip { position: absolute; pointer-events: none; background: var(--panel2); border: 1px solid var(--line2); padding: 6px 8px; font: 11px/1.4 var(--mono); color: var(--text); white-space: nowrap; display: none; z-index: 5; }
+.legend-row { display: flex; gap: 14px; flex-wrap: wrap; font: 11px var(--mono); color: var(--text); margin: 4px 0 6px; }
+.legend-row .sw { display: inline-block; width: 10px; height: 10px; margin-right: 5px; vertical-align: -1px; }
+.legend-row .sw.sq { border-radius: 2px; }
+.legend-row .sw.ci { border-radius: 50%; }
+.prob { font: 600 28px/1.1 var(--mono); }
+.gate { display: grid; grid-template-columns: auto 1fr; gap: 2px 8px; font-size: 11.5px; }
+.gate .ok { color: var(--up); }
+.gate .no { color: var(--down); }
