@@ -1,6 +1,6 @@
 import type { ProviderInfo } from '../src/live/protocol.ts';
 
-export const SERVER_VERSION = '0.3.0';
+export const SERVER_VERSION = '1.0.0';
 
 export interface ServerConfig {
   port: number;
@@ -23,9 +23,17 @@ export interface ServerConfig {
   /** Trust X-Forwarded-For (only behind a reverse proxy you control). */
   trustProxy: boolean;
   maxStreamClients: number;
+  /** FRED API key: real release dates and revisions for economic series. Optional. */
+  fredKey: string | null;
+  /** User-Agent for SEC EDGAR, which requires a name and contact address. SEC data is off without it. */
+  secUserAgent: string | null;
+  /** News sources to combine, in order. */
+  newsSources: ('yahoo' | 'google' | 'finnhub')[];
 }
 
 const PROVIDERS: ProviderInfo['id'][] = ['yahoo', 'stooq', 'finnhub', 'simulated'];
+
+const NEWS_SOURCE_IDS = ['yahoo', 'google', 'finnhub'] as const;
 
 const DEFAULT_ORIGINS = ['http://localhost:5173', 'http://127.0.0.1:5173', 'http://localhost:4173', 'http://127.0.0.1:4173'];
 
@@ -66,11 +74,22 @@ export function loadConfig(env: Record<string, string | undefined>): { config: S
     finnhubKey,
     finnhubTimeZone: env.APEX_FINNHUB_TZ?.trim() || 'America/New_York',
     stooqSuffix: env.APEX_STOOQ_SUFFIX?.trim() ?? '.us',
-    userAgent: env.APEX_USER_AGENT?.trim() || 'Mozilla/5.0 (compatible; apex-live/0.3)',
+    userAgent: env.APEX_USER_AGENT?.trim() || 'Mozilla/5.0 (compatible; apex-live/1.0)',
     staticDir: env.APEX_STATIC_DIR?.trim() || null,
     trustProxy: /^(1|true|yes)$/i.test(env.APEX_TRUST_PROXY ?? ''),
     maxStreamClients: int(env.APEX_MAX_STREAM_CLIENTS, 100, 1, 10_000, 'APEX_MAX_STREAM_CLIENTS', warnings),
+    fredKey: env.FRED_API_KEY?.trim() || null,
+    secUserAgent: env.APEX_SEC_USER_AGENT?.trim() || null,
+    newsSources: [],
   };
+  const rawNews = (env.APEX_NEWS_SOURCES ?? '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+  for (const n of rawNews.length ? rawNews : ['yahoo', 'google', 'finnhub']) {
+    if ((NEWS_SOURCE_IDS as readonly string[]).includes(n)) {
+      if (!config.newsSources.includes(n as (typeof NEWS_SOURCE_IDS)[number])) config.newsSources.push(n as (typeof NEWS_SOURCE_IDS)[number]);
+    } else warnings.push(`APEX_NEWS_SOURCES: unknown source "${n}" ignored (use ${NEWS_SOURCE_IDS.join(', ')}).`);
+  }
+  if (rawNews.includes('finnhub') && !finnhubKey) warnings.push('APEX_NEWS_SOURCES includes finnhub but FINNHUB_API_KEY is not set; Finnhub news is off.');
+  if (config.secUserAgent && !/@/.test(config.secUserAgent)) warnings.push('APEX_SEC_USER_AGENT should include a contact e-mail address; the SEC may refuse requests without one.');
   if (provider === 'finnhub' && !finnhubKey) warnings.push('APEX_PROVIDER=finnhub but FINNHUB_API_KEY is not set.');
   if (config.allowedOrigins.includes('*')) warnings.push('APEX_ALLOWED_ORIGINS=* lets any website use this backend\'s upstream request budget.');
   return { config, warnings };

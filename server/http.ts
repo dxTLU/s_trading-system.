@@ -7,10 +7,13 @@ import { parseSymbolList, SYMBOL_PATTERN } from '../src/live/protocol.ts';
 import { originAllowed, SERVER_VERSION, type ServerConfig } from './config.ts';
 import type { LogFn, QuotePoller } from './poller.ts';
 import { SymbolError, UpstreamError } from './providers/index.ts';
+import type { ReferenceSources } from './sources/index.ts';
 
 export interface AppDeps {
   config: ServerConfig;
   poller: QuotePoller;
+  /** News, economic and filing sources. Omit to serve prices only. */
+  sources?: ReferenceSources;
   log?: LogFn;
   now?: () => number;
 }
@@ -23,6 +26,7 @@ const HISTORY_TTL_MS = 15 * 60_000;
 const HISTORY_TIMEOUT_MS = 20_000;
 const MAX_STREAMS_PER_IP = 10;
 const RANGES: HistoryRange[] = ['1y', '2y', '5y', '10y'];
+const REFERENCE_TIMEOUT_MS = 60_000;
 
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -99,6 +103,7 @@ export function createApexServer(deps: AppDeps): ApexServer {
   const now = deps.now ?? Date.now;
   const quoteLimiter = new RateLimiter(60, now);
   const historyLimiter = new RateLimiter(20, now);
+  const referenceLimiter = new RateLimiter(30, now);
   const historyCache = new Map<string, { at: number; value: HistoryResponse }>();
   const historyInFlight = new Map<string, Promise<HistoryResponse>>();
   const streams = new Set<{ ip: string; end: () => void }>();
@@ -162,6 +167,79 @@ export function createApexServer(deps: AppDeps): ApexServer {
       const status = e instanceof UpstreamError && e.status === 429 ? 503 : 502;
       log('warn', `history ${symbol} failed: ${(e as Error).message}`);
       fail(res, status, `Upstream error: ${(e as Error).message}`);
+    }
+  }
+
+  /** Map a failure of an upstream reference source to an HTTP answer. */
+  function upstreamFailure(res: http.ServerResponse, what: string, e: unknown): void {
+    if (e instanceof SymbolError) return fail(res, 404, (e as Error).message);
+    const status = e instanceof UpstreamError && e.status === 429 ? 503 : 502;
+    log('warn', `${what} failed: ${(e as Error).message}`);
+    fail(res, status, `Upstream error: ${(e as Error).message}`);
+  }
+
+  function referenceGuard(req: http.IncomingMessage, res: http.ServerResponse): ReferenceSources | null {
+    if (!deps.sources) {
+      fail(res, 501, 'This backend serves prices only.');
+      return null;
+    }
+    if (!referenceLimiter.take(clientIp(req))) {
+      fail(res, 429, 'Too many data requests. Try again in a minute.', { 'retry-after': '30' });
+      return null;
+    }
+    return deps.sources;
+  }
+
+  const yearsParam = (url: URL, def: number, max: number): number | null => {
+    const raw = url.searchParams.get('years');
+    if (raw === null || raw === '') return def;
+    const n = Number(raw);
+    return Number.isInteger(n) && n >= 1 && n <= max ? n : null;
+  };
+
+  async function news(req: http.IncomingMessage, res: http.ServerResponse, url: URL): Promise<void> {
+    const symbol = (url.searchParams.get('symbol') ?? '').trim().toUpperCase();
+    if (!SYMBOL_PATTERN.test(symbol)) return fail(res, 400, 'Pass ?symbol=AAPL.');
+    const src = referenceGuard(req, res);
+    if (!src) return;
+    try {
+      json(res, 200, await src.news(symbol, AbortSignal.timeout(REFERENCE_TIMEOUT_MS)));
+    } catch (e) {
+      upstreamFailure(res, `news ${symbol}`, e);
+    }
+  }
+
+  async function economic(req: http.IncomingMessage, res: http.ServerResponse, url: URL): Promise<void> {
+    const raw = url.searchParams.get('series');
+    const known = deps.sources?.presetIds ?? [];
+    const ids = raw ? [...new Set(raw.split(',').map((s) => s.trim().toUpperCase()).filter(Boolean))] : known;
+    const unknown = ids.filter((id) => !known.includes(id));
+    if (unknown.length) return fail(res, 400, `Unknown series ${unknown.join(', ')}. Available: ${known.join(', ')}.`);
+    if (!ids.length) return fail(res, 400, 'Pass ?series=CPI_YOY,UNEMPLOYMENT.');
+    const years = yearsParam(url, 15, 40);
+    if (years === null) return fail(res, 400, 'years must be a whole number from 1 to 40.');
+    const src = referenceGuard(req, res);
+    if (!src) return;
+    try {
+      json(res, 200, await src.economic(ids, years, AbortSignal.timeout(REFERENCE_TIMEOUT_MS)));
+    } catch (e) {
+      upstreamFailure(res, 'economic series', e);
+    }
+  }
+
+  async function fundamentals(req: http.IncomingMessage, res: http.ServerResponse, url: URL): Promise<void> {
+    const symbol = (url.searchParams.get('symbol') ?? '').trim().toUpperCase();
+    if (!SYMBOL_PATTERN.test(symbol)) return fail(res, 400, 'Pass ?symbol=AAPL.');
+    const years = yearsParam(url, 10, 20);
+    if (years === null) return fail(res, 400, 'years must be a whole number from 1 to 20.');
+    if (deps.sources && !deps.sources.secEnabled)
+      return fail(res, 503, 'Company filings are off: set APEX_SEC_USER_AGENT on the backend to a name and contact e-mail (the SEC requires it).');
+    const src = referenceGuard(req, res);
+    if (!src) return;
+    try {
+      json(res, 200, await src.fundamentals(symbol, years, AbortSignal.timeout(REFERENCE_TIMEOUT_MS)));
+    } catch (e) {
+      upstreamFailure(res, `fundamentals ${symbol}`, e);
     }
   }
 
@@ -273,12 +351,21 @@ export function createApexServer(deps: AppDeps): ApexServer {
           return history(req, res, url);
         case '/api/stream':
           return stream(req, res, url);
+        case '/api/sources':
+          if (!deps.sources) return fail(res, 501, 'This backend serves prices only.');
+          return json(res, 200, deps.sources.describe(poller.provider.info));
+        case '/api/news':
+          return news(req, res, url);
+        case '/api/economic':
+          return economic(req, res, url);
+        case '/api/fundamentals':
+          return fundamentals(req, res, url);
         default:
-          return fail(res, 404, 'Unknown API route. Try /api/health, /api/quotes, /api/history or /api/stream.');
+          return fail(res, 404, 'Unknown API route. Try /api/health, /api/quotes, /api/history, /api/stream, /api/sources, /api/news, /api/economic or /api/fundamentals.');
       }
     }
     if (config.staticDir && (req.method === 'GET' || req.method === 'HEAD')) return serveStatic(req, res, url);
-    fail(res, 404, 'Not found. This is the APEX live-data backend; the API is under /api/.');
+    fail(res, 404, 'Not found. This is the APEX backend; the API is under /api/.');
   }
 
   const server = http.createServer((req, res) => {

@@ -145,7 +145,7 @@ export const livePage: Page = {
           <li>• One upstream call serves every open browser. If the free source's request budget cannot cover all symbols at 20 s, the interval is stretched and the reason is shown above — never silently.</li>
           <li>• <b>Age</b> is the provider's own delay (exchange time to receipt); <b>Received</b> is how long ago the backend got it.</li>
           <li>• With "apply live prices" on, each symbol's current session becomes a <b>provisional</b> daily bar: close = latest price, volume = volume so far. Real quotes are never merged into synthetic history, and implausible jumps (&gt; 40% from the last close) are held back.</li>
-          <li>• GitHub Pages cannot run a backend or keep keys secret: run <span class="mono">npm run server</span> locally, or deploy the Docker image (see docs/live-data.md).</li>
+          <li>• GitHub Pages cannot run a backend or keep keys secret: run <span class="mono">npm run server</span> locally, or deploy the Docker image (see docs/backend.md).</li>
         </ul>`,
       )}
       <div class="span-2">${panel('Quotes', '<div id="lv-table"></div>', { subtitle: 'updates in place as quotes arrive' })}</div>

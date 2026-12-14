@@ -31,8 +31,8 @@ export async function getText(
   return body;
 }
 
-export async function getJson<T>(fetchImpl: FetchLike, url: string, signal: AbortSignal, headers: Record<string, string> = {}): Promise<T> {
-  const text = await getText(fetchImpl, url, signal, { accept: 'application/json', ...headers });
+export async function getJson<T>(fetchImpl: FetchLike, url: string, signal: AbortSignal, headers: Record<string, string> = {}, timeoutMs = DEFAULT_TIMEOUT_MS): Promise<T> {
+  const text = await getText(fetchImpl, url, signal, { accept: 'application/json', ...headers }, timeoutMs);
   try {
     return JSON.parse(text) as T;
   } catch {

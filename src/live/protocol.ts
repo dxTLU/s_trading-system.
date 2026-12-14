@@ -147,3 +147,129 @@ export function parseSymbolList(raw: string | null | undefined, max: number): { 
   if (symbols.length > max) rejected.push(...symbols.splice(max).map((s) => `${s} (over the ${max}-symbol limit)`));
   return { symbols, rejected };
 }
+
+/* ------------------------------------------------------------------ */
+/* Reference data: news, economic series, company filings              */
+/* Rows use the Data Center's import column names, so the browser    */
+/* stores them through the same validation pipeline as a file.        */
+/* ------------------------------------------------------------------ */
+
+/** One news article, in news-import columns. */
+export interface NewsRow {
+  /** ISO 8601 UTC. */
+  published_at: string;
+  headline: string;
+  source: string;
+  body: string;
+  url: string;
+  /** Semicolon-separated symbols. */
+  symbols: string;
+}
+
+/** Outcome of one upstream source within a combined response. */
+export interface SourceOutcome {
+  id: string;
+  label: string;
+  count: number;
+  error: string | null;
+}
+
+export interface NewsResponse {
+  symbol: string;
+  rows: NewsRow[];
+  sources: SourceOutcome[];
+  fetchedAt: number;
+}
+
+/** One release of one economic observation, in economic-import columns. */
+export interface EconomicRow {
+  indicator: string;
+  name: string;
+  /** Reference period start, YYYY-MM-DD. */
+  period: string;
+  /** Release time (ISO 8601 UTC), or '' when the source has no release dates (APEX then estimates and flags it). */
+  released_at: string;
+  value: string;
+  unit: string;
+  frequency: string;
+  region: string;
+}
+
+/** An economic series APEX knows how to fetch and interpret. */
+export interface EconomicPreset {
+  /** APEX indicator id (see the economic catalogue). */
+  id: string;
+  name: string;
+  /** Upstream series id, e.g. FRED's CPIAUCSL. */
+  sourceId: string;
+  /** Transformation applied upstream, e.g. "percent change from a year ago". */
+  transformation: string;
+}
+
+export interface EconomicResponse {
+  rows: EconomicRow[];
+  series: { id: string; sourceId: string; observations: number; vintages: boolean; error: string | null }[];
+  /** True when release dates and revisions are real (FRED API key / ALFRED), false when estimated. */
+  vintages: boolean;
+  provider: string;
+  fetchedAt: number;
+}
+
+/** One statement for one period as known at one filing, in fundamentals-import columns. Empty string = not reported. */
+export interface FundamentalRow {
+  symbol: string;
+  fiscal_period: string;
+  period_type: 'quarter' | 'annual';
+  period_end: string;
+  filed_at: string;
+  currency: string;
+  revenue: string;
+  gross_profit: string;
+  operating_income: string;
+  pretax_income: string;
+  income_tax: string;
+  net_income: string;
+  eps: string;
+  interest_expense: string;
+  operating_cash_flow: string;
+  capex: string;
+  dividends_paid: string;
+  total_assets: string;
+  total_liabilities: string;
+  total_equity: string;
+  cash: string;
+  total_debt: string;
+  current_assets: string;
+  current_liabilities: string;
+  shares_outstanding: string;
+}
+
+/** Company profile, in asset-import columns. */
+export interface ProfileRow {
+  symbol: string;
+  name: string;
+  asset_class: string;
+  sector: string;
+  industry: string;
+  /** Semicolon-separated alternative names, for news linking. */
+  aliases: string;
+}
+
+export interface FundamentalsResponse {
+  symbol: string;
+  cik: string;
+  profile: ProfileRow;
+  rows: FundamentalRow[];
+  /** Plain-language notes on derived values (e.g. fourth quarters computed from annual minus nine months). */
+  notes: string[];
+  provider: string;
+  fetchedAt: number;
+}
+
+/** What the backend can fetch, and why a source is unavailable. */
+export interface SourcesResponse {
+  prices: { provider: string; label: string; history: boolean };
+  news: { id: string; label: string; enabled: boolean; note: string }[];
+  economic: { provider: string; label: string; vintages: boolean; note: string; presets: EconomicPreset[] };
+  fundamentals: { provider: string; label: string; enabled: boolean; note: string };
+}

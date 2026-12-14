@@ -378,3 +378,13 @@ describe('live feed client', () => {
     expect(h.feed.snapshot()).toMatchObject({ state: 'off', message: expect.stringMatching(/at least one symbol/) });
   });
 });
+
+describe('release version', () => {
+  it('matches package.json and the backend', async () => {
+    const { APEX_VERSION } = await import('../../src/core/version');
+    const pkg = (await import('../../package.json')).default as { version: string };
+    const { SERVER_VERSION } = await import('../../server/config');
+    expect(APEX_VERSION).toBe(pkg.version);
+    expect(SERVER_VERSION).toBe(pkg.version);
+  });
+});

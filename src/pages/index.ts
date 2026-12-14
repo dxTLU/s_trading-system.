@@ -12,6 +12,7 @@ import { plannedPage } from './planned';
 import { economicPage } from './economic';
 import { fundamentalsPage } from './fundamentals';
 import { livePage } from './live';
+import { sourcesPage } from './sources';
 
 /** Navigation order follows the APEX specification. */
 export const PAGES: Page[] = [
@@ -31,6 +32,7 @@ export const PAGES: Page[] = [
   plannedPage('paper', 'Paper Trading', 'Paper Trading — Simulated Execution', [14]),
   assistantPage,
   dataCenterPage,
+  sourcesPage,
   settingsPage,
 ];
 

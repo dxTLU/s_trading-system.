@@ -1,20 +1,20 @@
 # APEX — Autonomous Market Intelligence & Quantitative Research System
 
-APEX is a browser-only financial research terminal. It analyses market, news, macroeconomic and company-filing data **that you import**, combines the output of several independent analytical engines, and produces explainable research reports that show the evidence for a view, the evidence against it, where the engines disagree, and what the analysis cannot tell you.
+APEX is a browser-only financial research terminal. It analyses market, news, macroeconomic and company-filing data, **imported from files or downloaded from free sources**, combines the output of several independent analytical engines, and produces explainable research reports that show the evidence for a view, the evidence against it, where the engines disagree, and what the analysis cannot tell you.
 
-All analysis runs in the browser, and the app is hosted on GitHub Pages with **no paid services**. An optional backend (`server/`) adds live quotes from free sources, refreshed every 20 seconds, and daily history downloads. Without it, APEX makes no network requests.
+All analysis runs in the browser, and the app is hosted on GitHub Pages with **no paid services**. An optional backend (`server/`) connects it to free data sources: live quotes refreshed every 20 seconds, daily price history, news, US economic series and US company filings. Without it, APEX makes no network requests.
 
 
 ## Principles
 
 1. No fake market data presented as real. The built-in demo is fictional, tagged `synthetic` on every record, and bannered in the UI.
 2. No fabricated accuracy. Nothing unvalidated is shown as a probability or hit rate. Bias labels describe the evidence, not a forecast with known accuracy.
-3. No required API dependencies. All computation is local. Live data is optional, comes from free sources through your own backend, and is labelled with its provider and delay.
+3. No required API dependencies. All computation is local. Downloaded data is optional, comes from free sources through your own backend, and keeps its source, delay and publication, release or filing date.
 4. Every conclusion is traceable: each evidence item carries its engine, method, data date and dataset/news references.
 5. Point-in-time analysis. Engines only see data available at the selected **as-of** date, so you can replay the past without look-ahead.
 6. Engines may disagree. The Decision engine reports conflicts instead of forcing one answer.
 
-## What works today (v0.3.0)
+## What's in v1.0.0
 
 | # | Module | Status |
 |---|---|---|
@@ -28,16 +28,18 @@ All analysis runs in the browser, and the app is hosted on GitHub Pages with **n
 | 12 | Decision Intelligence: evidence balance, supporting vs conflicting evidence, engine disagreement, evidence quality, completeness, freshness, horizon framing | active |
 | 16 | Research Assistant: a deterministic, rule-based question interpreter that answers from engine output | active |
 | — | Live Market (optional backend): free quotes every 20 s over Server-Sent Events with a polling fallback, provider delay shown per quote, daily history import, live price as a provisional bar in the analysis | active |
-| 7–9, 11, 13–15 | Quantitative, Pattern Discovery, Cross-Market, Prediction (calibrated), Backtesting, Paper Trading, Portfolio | planned. Their pages describe scope and show no placeholder numbers. |
+| — | Data Sources (optional backend): news (Yahoo Finance and Google News RSS, Finnhub), US economic series with real release dates and revisions (FRED/ALFRED), quarterly and annual statements and company profiles from SEC EDGAR filings, all stored point-in-time through the import pipeline | active |
+| 7–9, 13–15 | Quantitative, Pattern Discovery, Cross-Market, Backtesting, Paper Trading, Portfolio | not in v1.0. Their pages describe scope and show no placeholder numbers. |
+| 11 | Prediction (machine learning) | not pursued. APEX shows no forecast probabilities. |
 
-The UI also includes the Overview, Markets, Live Market, News Center (with a live sentiment/event probe), Economic Center (regime, indicators, release calendar, sensitivity heatmap), Fundamentals (metrics, statements, Piotroski breakdown, peer table), Technical Lab (synchronised price/RSI/MACD charts), Research Scenarios (full decision report, Markdown/JSON export, research memory), Risk Center, Data Center and Settings pages. A command bar (`/`) accepts input like `NWSC TECH`.
+The UI also includes the Overview, Markets, Live Market, Data Sources, News Center (with a live sentiment/event probe), Economic Center (regime, indicators, release calendar, sensitivity heatmap), Fundamentals (metrics, statements, Piotroski breakdown, peer table), Technical Lab (synchronised price/RSI/MACD charts), Research Scenarios (full decision report, Markdown/JSON export, research memory), Risk Center, Data Center and Settings pages. A command bar (`/`) accepts input like `NWSC TECH`.
 
 ## Quick start
 
 ```bash
 npm install
 npm run dev        # http://localhost:5173
-npm test           # 216 unit, statistical, integration and backend tests
+npm test           # 257 unit, statistical, integration and backend tests
 npm run build      # static site in dist/
 ```
 
@@ -50,7 +52,14 @@ npm run server     # backend on :8787, Yahoo Finance (free, no key)
 npm run dev        # app on :5173; /api is forwarded to the backend
 ```
 
-Open **Live**, enter symbols and press **Connect**. `npm run server:sim` uses simulated prices and works offline. Stooq and Finnhub's free tier are also supported. See [docs/live-data.md](docs/live-data.md) for providers, limits, configuration and deployment.
+Open **Live**, enter symbols and press **Connect** for quotes. Open **Data Sources** to download price history, news, company statements and profiles, and US economic series. `npm run server:sim` uses simulated prices and works offline.
+
+| Data | Free sources | Configuration |
+|---|---|---|
+| Quotes and daily history | Yahoo Finance (default), Stooq, Finnhub | `APEX_PROVIDER`, `FINNHUB_API_KEY` |
+| News | Yahoo Finance RSS, Google News RSS, Finnhub | `APEX_NEWS_SOURCES`; Finnhub needs `FINNHUB_API_KEY` |
+| US economic series (14) | FRED; with a free key, ALFRED vintages (real release dates and revisions) | `FRED_API_KEY` (optional) |
+| Statements and company profiles | SEC EDGAR (US filers) | `APEX_SEC_USER_AGENT` (a name and contact e-mail, as the SEC requires) | See [docs/backend.md](docs/backend.md) for providers, limits, configuration and deployment.
 
 ### Import formats (CSV or JSON)
 
@@ -68,7 +77,7 @@ Every import is validated (dates, missing values, OHLC consistency, duplicates, 
 
 `.github/workflows/ci-pages.yml` typechecks the app and the backend, runs the tests and builds on every push. On the default branch it deploys `dist/` to GitHub Pages. Enable it under **Settings → Pages → Source: GitHub Actions**. The build uses a relative base path, so it works under any repository URL.
 
-GitHub Pages hosts static files only. It cannot run the live-data backend or keep API keys secret, and browser storage is per user and per device.
+GitHub Pages hosts static files only. It cannot run the backend or keep API keys secret, and browser storage is per user and per device.
 
 The `Dockerfile` builds one image with the app and the backend:
 
@@ -77,12 +86,12 @@ docker build -t apex .
 docker run --rm -p 8787:8787 apex        # http://localhost:8787
 ```
 
-To use a deployed backend from the GitHub Pages app, set `APEX_ALLOWED_ORIGINS` to the Pages origin and enter the backend's HTTPS URL on the Live page. Details: [docs/live-data.md](docs/live-data.md#deployment).
+To use a deployed backend from the GitHub Pages app, set `APEX_ALLOWED_ORIGINS` to the Pages origin and enter the backend's HTTPS URL on the Live page. Details: [docs/backend.md](docs/backend.md#deployment).
 
 ## Documentation
 
 - [docs/architecture.md](docs/architecture.md): layers, data flow, engine contract, look-ahead protection
-- [docs/live-data.md](docs/live-data.md): the optional live-data backend: providers, refresh and limits, API, merge rules, Docker
+- [docs/backend.md](docs/backend.md): the optional backend: price, news, economic and filing sources, refresh and limits, API, merge rules, Docker
 - [docs/methodology.md](docs/methodology.md): how each engine reaches its conclusions, and the known limitations
 - [docs/risk-methodology.md](docs/risk-methodology.md): risk measures and the risk-level rules
 - [docs/data-dictionary.md](docs/data-dictionary.md): record types and import columns

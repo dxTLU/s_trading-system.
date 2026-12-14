@@ -1,20 +1,24 @@
-# Live market data (optional backend)
+# Live and reference data (optional backend)
 
-APEX analyses imported data in the browser and needs no server. The optional
-live-data backend in `server/` adds two things:
+APEX analyses data in the browser and needs no server. The optional backend in
+`server/` connects it to free data sources:
 
-- **live quotes**, polled from a free source every 20 seconds and pushed to the
-  browser as soon as they arrive;
-- **daily history downloads**, which go through the normal import pipeline
-  (validation, adjustment, provenance) like a CSV file would.
+- **live quotes**, polled every 20 seconds and pushed to the browser as soon as
+  they arrive (Live page);
+- **daily price history**, **news**, **US economic series** and **US company
+  filings** (statements and profiles), downloaded on request (Data Sources page).
 
-Nothing is fetched until you press **Connect** on the Live page. The browser
-talks only to your backend; the backend talks to the data source. API keys,
-if any, stay on the backend.
+Every download goes through the Data Center's import pipeline (validation,
+point-in-time dating, provenance `backend:<source>`) like a file would. Nothing
+is fetched until you press **Connect** or **Download**. The browser talks only to
+your backend; the backend talks to the sources. API keys, if any, stay on the
+backend.
 
 ```
-browser (Live page) ──SSE / JSON──► APEX backend ──HTTPS──► Yahoo · Stooq · Finnhub
-                                    one upstream call serves every open browser
+browser ──SSE / JSON──► APEX backend ──HTTPS──► Yahoo · Stooq · Finnhub   (prices)
+                                              ├► Yahoo RSS · Google News · Finnhub   (news)
+                                              ├► FRED / ALFRED   (economic series)
+                                              └► SEC EDGAR   (statements, profiles)
 ```
 
 ## Quick start
@@ -33,13 +37,17 @@ In another terminal, `npm run dev` starts the app at http://localhost:5173. Vite
 forwards `/api` to the backend, so leave **Backend URL** empty on the Live page,
 enter symbols and press **Connect**.
 
+For news, statements and economic series, open **Data Sources**, enter symbols,
+choose what to download and press **Download and store**. Company filings need
+`APEX_SEC_USER_AGENT` (below); everything else works without configuration.
+
 To serve the built app and the API from one process:
 
 ```bash
 npm run build && npm start      # app and API on http://localhost:8787
 ```
 
-## Data sources
+## Price sources
 
 | Provider | Key | Quotes | History | Upstream budget | Notes |
 |---|---|---|---|---|---|
@@ -52,11 +60,66 @@ Each quote carries the provider's own timestamp. The Live page shows **Age**
 (exchange time to receipt, i.e. the provider's delay) and **Received** (time since
 the backend got it), so a delayed feed is visible as such.
 
-These integrations are written against each provider's documented or observed
-response format and are tested with recorded responses. They have not been run
-against the live services from the development sandbox, which cannot reach them.
-If a provider changes its format, the backend reports the error on the Live page
-rather than showing wrong numbers.
+These integrations, and the news, economic and filing sources below, are written
+against each provider's documented or observed response format and are tested
+with responses in that format. They have not been run against the live services
+from the development sandbox, which cannot reach them. If a provider changes its
+format, the backend reports the error rather than storing wrong numbers.
+
+## News, economic and filing sources
+
+| Data | Source | Key | What you get | Point in time |
+|---|---|---|---|---|
+| News | Yahoo Finance headline RSS | none | Recent headlines for the ticker (typically the last few days) | Publication time |
+| News | Google News RSS search | none | Articles matching the ticker and company name, with the publisher | Publication time |
+| News | Finnhub company news | `FINNHUB_API_KEY` (free) | Up to a year of company news with publisher, summary and related tickers | Publication time |
+| Economic | FRED / ALFRED | `FRED_API_KEY` (free) | 14 US series (below), each value with its **first publication date**, and every **revision** as a later release | Release date (end of day, UTC) |
+| Economic | FRED CSV | none | The same series, latest revised values only | Estimated from typical publication lags, and flagged |
+| Statements | SEC EDGAR XBRL company facts | none, but `APEX_SEC_USER_AGENT` | Quarterly and annual income statement, cash flow and balance sheet lines from 10-K/10-Q filings | Filing date (end of day, UTC); restatements are later rows |
+| Profile | SEC EDGAR submissions | none, but `APEX_SEC_USER_AGENT` | Company name, former names (used as aliases for news linking), industry, and a sector derived from the SIC code | — |
+
+News from all enabled sources is combined and de-duplicated (same URL, or the same
+headline within a day). If one source fails, the others are still stored and the
+failure is reported. An article fetched for several symbols is tagged with all of them.
+
+**Economic series.** Each maps to an indicator the Economic engine interprets:
+
+| APEX indicator | FRED series | Transformation |
+|---|---|---|
+| `CPI_YOY` | CPIAUCSL | % change from a year ago |
+| `CORE_CPI_YOY` | CPILFESL | % change from a year ago |
+| `PPI_YOY` | PPIFIS | % change from a year ago |
+| `POLICY_RATE` | FEDFUNDS | — |
+| `YIELD_10Y`, `YIELD_2Y` | DGS10, DGS2 | — |
+| `GDP_QOQ_SAAR` | A191RL1Q225SBEA | — (published as a rate) |
+| `UNEMPLOYMENT` | UNRATE | — |
+| `PAYROLLS` | PAYEMS | change from the previous month (thousands) |
+| `CONSUMER_CONFIDENCE` | UMCSENT | — |
+| `RETAIL_SALES_MOM` | RSAFS | % change from the previous month |
+| `GOV_DEBT_GDP` | GFDEGDQ188S | — |
+| `FX_INDEX` | DTWEXBGS | — |
+| `OIL` | DCOILWTICO | — |
+
+FRED started keeping vintages at different dates for different series. Values it
+loaded in bulk at that point carry the load date, not their real release date;
+for observations more than a year older than that date the release date is left
+for APEX to estimate (and flag), which is closer to the truth. Free sources have
+no consensus forecasts, so release surprises need imported consensus figures.
+
+**Company statements.** Figures are as filed in XBRL under US-GAAP; foreign filers
+reporting under IFRS, ETFs, funds and indices have no statements here. Quarters
+that are not reported for three months (fourth quarters, year-to-date cash flows)
+are computed as differences of cumulative figures; per-share figures and share
+counts are never derived this way. Total debt is long-term debt (including its
+current portion) plus short-term borrowings and commercial paper; total
+liabilities are derived from liabilities-and-equity minus equity when a company
+does not report them. A download covers the last 10 years by default.
+
+The SEC requires automated clients to identify themselves with a contact address
+and to stay under 10 requests per second. Set `APEX_SEC_USER_AGENT`, e.g.
+`APEX research you@example.com`; the backend spaces its SEC requests 125 ms apart.
+
+Cache: news 5 minutes, economic series and filings 6 hours, the SEC ticker list 24 hours.
 
 ## Refresh interval and request budget
 
@@ -96,7 +159,10 @@ style flags override `provider`, `port`, `refresh`, `static` and `origins`.
 | `APEX_MAX_STREAM_CLIENTS` | `100` | Most open live streams |
 | `APEX_FINNHUB_TZ` | `America/New_York` | Time zone used to date Finnhub quotes by trading day |
 | `APEX_STOOQ_SUFFIX` | `.us` | Market suffix added to plain Stooq tickers |
-| `APEX_USER_AGENT` | generic | User-Agent sent upstream |
+| `APEX_USER_AGENT` | generic | User-Agent sent to price and news sources |
+| `APEX_SEC_USER_AGENT` | | Name and contact e-mail for SEC EDGAR, e.g. `APEX research you@example.com`. Company filings are off without it. |
+| `FRED_API_KEY` | | Free FRED key: real release dates and revisions for economic series. Without it, the keyless CSV is used. |
+| `APEX_NEWS_SOURCES` | `yahoo,google,finnhub` | News sources to combine. Finnhub is used only with `FINNHUB_API_KEY`. |
 
 Calls from the backend's own origin (when it serves the app) are always allowed.
 
@@ -110,6 +176,12 @@ All routes are `GET` and return JSON unless noted.
 | `/api/quotes?symbols=AAPL,MSFT` | Latest quotes, per-symbol errors and status. Keeps the symbols polled for 2 minutes. Limited to 60 requests/min per client. |
 | `/api/stream?symbols=AAPL,MSFT` | Server-Sent Events: `hello` (current quotes), then `quotes` after every poll, and `status` every 15 s. |
 | `/api/history?symbol=AAPL&range=5y` | Daily bars (`1y`, `2y`, `5y`, `10y`) by exchange trading day. Cached 15 minutes; 20 requests/min per client. `lastBarPartial` marks a session still trading. |
+| `/api/sources` | Which sources are configured, why any are off, and the economic series available. |
+| `/api/news?symbol=AAPL` | Combined, de-duplicated articles in news-import columns, and the outcome of each source. |
+| `/api/economic?series=CPI_YOY,UNEMPLOYMENT&years=15` | Releases in economic-import columns (all series when `series` is omitted; `years` 1–40). |
+| `/api/fundamentals?symbol=AAPL&years=10` | Statement rows in fundamentals-import columns, one per period and filing, plus the company profile (`years` 1–20). |
+
+The four data routes share a limit of 30 requests/min per client; cached answers count too.
 
 Symbols: letters, digits, `.`, `-`, `=` and a leading `^`, e.g. `AAPL`, `BRK-B`,
 `^GSPC`, `EURUSD=X`, `7203.T`. Up to 50 per request.
@@ -178,9 +250,12 @@ with `APEX_TRUST_PROXY=true`.
 | Path | Role |
 |---|---|
 | `src/live/protocol.ts` | Wire types shared by server and browser (no imports, so Node can load it directly) |
-| `server/providers/*` | One module per source; each parses responses into `LiveQuote` / `HistoryResponse` |
+| `server/providers/*` | One module per price source; each parses responses into `LiveQuote` / `HistoryResponse` |
+| `server/sources/*` | News (RSS, Finnhub), FRED, SEC EDGAR; caching (`cache.ts`) and the combined `ReferenceSources` |
 | `server/poller.ts` | Shared polling loop: symbol union, request budget, backoff, cache |
 | `server/http.ts` | REST, SSE and static file server; origin checks and per-client limits |
 | `src/live/live-feed.ts` | Browser client: stream with polling fallback, reconnects |
 | `src/live/live-bars.ts` | Merge rules for provisional bars; history-to-import conversion |
-| `tests/server/*`, `tests/unit/live.test.ts` | Tests for all of the above |
+| `ApexApplication.importBackendData` | Downloads and stores news, statements, profiles and economic series through the import pipeline |
+| `src/pages/sources.ts` | Data Sources page |
+| `tests/server/*`, `tests/unit/live.test.ts`, `tests/integration/backend-data.test.ts` | Tests for all of the above |

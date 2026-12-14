@@ -1,6 +1,6 @@
 {
   "name": "apex",
-  "version": "0.3.0",
+  "version": "1.0.0",
   "private": true,
   "description": "APEX \u2014 Autonomous Market Intelligence & Quantitative Research System (browser app + optional free live-data backend)",
   "type": "module",

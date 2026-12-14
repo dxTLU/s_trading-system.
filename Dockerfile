@@ -1,11 +1,14 @@
-# APEX: the web app plus the optional live-data backend, in one image.
+# APEX: the web app plus the optional backend (live quotes, news, economic series, SEC filings), in one image.
 #
 #   docker build -t apex .
 #   docker run --rm -p 8787:8787 apex                                  # Yahoo (free, no key)
 #   docker run --rm -p 8787:8787 -e FINNHUB_API_KEY=... apex           # Finnhub free tier
 #   docker run --rm -p 8787:8787 -e APEX_PROVIDER=simulated apex       # offline, synthetic
 #
-# Then open http://localhost:8787. Configuration: docs/live-data.md.
+# Optional: -e APEX_SEC_USER_AGENT="APEX research you@example.com" (company filings)
+#           -e FRED_API_KEY=...  (economic release dates and revisions)
+#
+# Then open http://localhost:8787. Configuration: docs/backend.md.
 
 # ---- build the static web app ----
 FROM node:22-alpine AS build

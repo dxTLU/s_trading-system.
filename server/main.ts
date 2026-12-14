@@ -1,17 +1,20 @@
 /**
- * APEX live-data backend.
+ * APEX backend: live quotes and reference data from free sources.
  *
  *   node server/main.ts            (Node 22.18+ runs TypeScript directly)
  *
  * Polls a free market-data source for the symbols connected browsers ask for,
  * every 20 seconds by default, and pushes the quotes to them over Server-Sent
- * Events. API keys (if any) stay here and are never sent to the browser.
- * Configuration is by environment variable; see docs/live-data.md.
+ * Events. It also fetches news (Yahoo, Google News, Finnhub), US economic series
+ * (FRED) and company filings (SEC EDGAR) for the Data Sources page. API keys
+ * (if any) stay here and are never sent to the browser.
+ * Configuration is by environment variable; see docs/backend.md.
  */
 import { loadConfig, SERVER_VERSION } from './config.ts';
 import { createProvider } from './providers/index.ts';
 import { QuotePoller, type LogFn } from './poller.ts';
 import { createApexServer } from './http.ts';
+import { createReferenceSources } from './sources/index.ts';
 
 const log: LogFn = (level, message) => {
   const line = `${new Date().toISOString()} ${level.toUpperCase().padEnd(5)} ${message}`;
@@ -51,7 +54,8 @@ const poller = new QuotePoller({
   version: SERVER_VERSION,
   log,
 });
-const app = createApexServer({ config, poller, log });
+const sources = createReferenceSources(config);
+const app = createApexServer({ config, poller, sources, log });
 
 app.server.listen(config.port, config.host, () => {
   poller.start();
@@ -65,6 +69,10 @@ app.server.listen(config.port, config.host, () => {
       ? `refresh: every ${config.refreshSeconds}s for up to ${config.maxSymbols} symbols (budget ${poller.budgetPerMinute} upstream requests/min)`
       : `refresh: every ${config.refreshSeconds}s for up to ${fullSpeed} symbols; with more, the interval stretches to stay within ${poller.budgetPerMinute} upstream requests/min`,
   );
+  const desc = sources.describe(info);
+  log('info', `news: ${desc.news.filter((n) => n.enabled).map((n) => n.id).join(', ') || 'off'}`);
+  log('info', `economic: ${desc.economic.label}`);
+  log('info', `company filings: ${desc.fundamentals.enabled ? desc.fundamentals.label : 'off (set APEX_SEC_USER_AGENT)'}`);
   log('info', `allowed browser origins: ${config.allowedOrigins.join(', ')}`);
   if (config.staticDir) log('info', `serving the APEX web app from ${config.staticDir}`);
 });

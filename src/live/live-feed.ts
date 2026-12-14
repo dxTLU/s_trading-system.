@@ -1,4 +1,4 @@
-import type { FeedStatus, HealthResponse, HistoryRange, HistoryResponse, LiveQuote, QuoteError, QuotesResponse, StreamMessage } from './protocol';
+import type { EconomicResponse, FeedStatus, FundamentalsResponse, HealthResponse, HistoryRange, HistoryResponse, LiveQuote, NewsResponse, QuoteError, QuotesResponse, SourcesResponse, StreamMessage } from './protocol';
 
 export type FeedState = 'off' | 'connecting' | 'streaming' | 'polling' | 'error';
 
@@ -46,6 +46,8 @@ const EVENTSOURCE_CLOSED = 2;
 const HEALTH_TIMEOUT_MS = 8_000;
 const QUOTES_TIMEOUT_MS = 15_000;
 const HISTORY_TIMEOUT_MS = 30_000;
+/** Reference data can take a while upstream (SEC company facts are several MB). */
+const REFERENCE_TIMEOUT_MS = 90_000;
 const RETRY_MS = 30_000;
 /** The server sends a status event every 15 s; silence for longer means a proxy is buffering or the link is dead. */
 const STREAM_SILENCE_MS = 45_000;
@@ -147,6 +149,26 @@ export class LiveFeed {
   /** Daily history for one symbol from the backend's provider. */
   history(symbol: string, range: HistoryRange, baseUrl = this.baseUrl): Promise<HistoryResponse> {
     return this.getJson<HistoryResponse>(`history?symbol=${encodeURIComponent(symbol)}&range=${range}`, HISTORY_TIMEOUT_MS, baseUrl);
+  }
+
+  /** What the backend can fetch besides prices. */
+  sources(baseUrl = this.baseUrl): Promise<SourcesResponse> {
+    return this.getJson<SourcesResponse>('sources', HEALTH_TIMEOUT_MS, baseUrl);
+  }
+
+  /** Recent news for one symbol, combined from the backend's news sources. */
+  news(symbol: string, baseUrl = this.baseUrl): Promise<NewsResponse> {
+    return this.getJson<NewsResponse>(`news?symbol=${encodeURIComponent(symbol)}`, REFERENCE_TIMEOUT_MS, baseUrl);
+  }
+
+  /** Economic series by APEX indicator id (see /api/sources for the list). */
+  economic(ids: string[], years: number, baseUrl = this.baseUrl): Promise<EconomicResponse> {
+    return this.getJson<EconomicResponse>(`economic?series=${encodeURIComponent(ids.join(','))}&years=${years}`, REFERENCE_TIMEOUT_MS, baseUrl);
+  }
+
+  /** Financial statements and company profile from filings. */
+  fundamentals(symbol: string, years: number, baseUrl = this.baseUrl): Promise<FundamentalsResponse> {
+    return this.getJson<FundamentalsResponse>(`fundamentals?symbol=${encodeURIComponent(symbol)}&years=${years}`, REFERENCE_TIMEOUT_MS, baseUrl);
   }
 
   /** Check a backend without starting the feed. */

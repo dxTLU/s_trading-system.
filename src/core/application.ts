@@ -6,7 +6,7 @@ import { logger } from './logging';
 import type { AssetInfo, NewsItem, PriceSeries } from './types';
 import { economicAsOf } from '../data/point-in-time';
 import type { ApexStore, SavedReport } from '../data/database';
-import { importPrices, importText, type ImportOptions, type ImportResult, type DatasetMeta } from '../data/import-manager';
+import { importAssets, importEconomic, importFundamentals, importNews, importPrices, importText, type ImportOptions, type ImportResult, type DatasetMeta } from '../data/import-manager';
 import type { HistoryRange, LiveQuote } from '../live/protocol';
 import type { LiveFeed } from '../live/live-feed';
 import { historyToRecords, mergeQuote, mergeRefusal } from '../live/live-bars';
@@ -46,6 +46,27 @@ export interface AppEvents extends Record<string, unknown> {
   /** New live quotes arrived. `merged` lists symbols whose analysis data changed as a result. */
   'live:updated': { symbols: string[]; merged: string[] };
   notify: { level: 'info' | 'warning' | 'error'; message: string };
+}
+
+/** What to download from the backend's free sources. */
+export interface BackendDataRequest {
+  symbols: string[];
+  /** Daily price history range, or null to skip prices. */
+  prices: HistoryRange | null;
+  news: boolean;
+  /** Statements and profile from SEC filings. */
+  fundamentals: boolean;
+  fundamentalYears: number;
+  /** Economic indicator ids to fetch (empty = none). */
+  economic: string[];
+  economicYears: number;
+}
+
+export interface BackendDataLine {
+  kind: 'prices' | 'news' | 'fundamentals' | 'profile' | 'economic';
+  target: string;
+  ok: boolean;
+  detail: string;
 }
 
 export interface BackendImportResult {
@@ -418,7 +439,10 @@ export class ApexApplication {
         await this.store.putDataset({ ...res.meta, notes: `Downloaded from the live backend (${h.provider}${h.exchange ? `, ${h.exchange}` : ''}${h.currency ? `, ${h.currency}` : ''}).` });
         const existing = this.base.assets.get(symbol);
         const provenance = res.series[0]?.provenance;
-        if (provenance && (!existing || existing.provenance.source.startsWith('backend:')))
+        // Name and class from the price provider fill in a missing asset, or refresh one that
+        // came from a price download; a profile from filings or a file import is kept.
+        const fromPrices = !!existing && existing.provenance.source.startsWith('backend:') && existing.provenance.source !== 'backend:sec-edgar';
+        if (provenance && (!existing || fromPrices))
           await this.store.putAssets([{ symbol, name: h.name ?? symbol, assetClass: h.assetClass ?? 'other', provenance }]);
         out.imported.push({ symbol, bars: res.meta.recordCount, warnings: res.meta.validation.warnings });
         logger.info('live', `imported ${res.meta.recordCount} daily bars for ${symbol} from ${h.provider}`);
@@ -429,6 +453,111 @@ export class ApexApplication {
     }
     await this.reload();
     return out;
+  }
+
+  /**
+   * Download news, filings, company profiles and economic series (and optionally
+   * prices) from the backend's free sources, and store each through the normal
+   * import pipeline with provenance "backend:<source>". A new download of a
+   * symbol's statements, profile or prices replaces the previous one; news
+   * accumulates, because feeds only keep recent articles.
+   */
+  async importBackendData(req: BackendDataRequest, progress?: (line: BackendDataLine) => void): Promise<BackendDataLine[]> {
+    const lines: BackendDataLine[] = [];
+    const add = (l: BackendDataLine) => {
+      lines.push(l);
+      progress?.(l);
+    };
+    const live = this.live;
+    if (!live) {
+      add({ kind: 'prices', target: 'backend', ok: false, detail: 'Backend client unavailable.' });
+      return lines;
+    }
+    const base = this.config.live.url;
+    const rowsToRecords = (rows: object[]) => ({ headers: rows.length ? Object.keys(rows[0] as object) : [], records: rows as unknown as Record<string, string>[] });
+    const warn = (r: ImportResult) => (r.meta.validation.warnings ? `, ${r.meta.validation.warnings} warning(s)` : '');
+    const dropDatasets = async (match: (d: DatasetMeta) => boolean) => {
+      for (const d of this.datasets) if (match(d)) await this.store.deleteDataset(d.id);
+    };
+
+    if (req.prices && req.symbols.length) {
+      const h = await this.importBackendHistory(req.symbols, req.prices);
+      for (const i of h.imported) add({ kind: 'prices', target: i.symbol, ok: true, detail: `${i.bars} daily bars${i.warnings ? `, ${i.warnings} warning(s)` : ''}` });
+      for (const f of h.failed) add({ kind: 'prices', target: f.symbol, ok: false, detail: f.error });
+    }
+
+    // News stored during this download (the snapshot only refreshes at the end).
+    const storedNews: NewsItem[] = [];
+    for (const symbol of req.symbols) {
+      if (req.news) {
+        try {
+          const n = await live.news(symbol, base);
+          const failedSources = n.sources.filter((x) => x.error).map((x) => `${x.id}: ${x.error}`);
+          if (!n.rows.length) add({ kind: 'news', target: symbol, ok: false, detail: `No articles found${failedSources.length ? ` (${failedSources.join('; ')})` : ''}.` });
+          else {
+            const { headers, records } = rowsToRecords(n.rows);
+            const res = importNews(headers, records, { fileName: `${symbol} news ${new Date(n.fetchedAt).toISOString().slice(0, 16)}Z`, source: 'backend:news' });
+            // An article already stored for another symbol keeps that symbol too.
+            const stored = new Map([...this.base.news, ...storedNews].map((x) => [x.id, x]));
+            for (const item of res.items) {
+              const prev = stored.get(item.id);
+              if (prev?.symbols?.length) item.symbols = [...new Set([...prev.symbols, ...(item.symbols ?? [])])];
+            }
+            storedNews.push(...res.items);
+            await this.store.putNews(res.items);
+            await this.store.putDataset({ ...res.meta, notes: `Sources: ${n.sources.map((x) => `${x.label} (${x.error ? `failed: ${x.error}` : x.count})`).join('; ')}` });
+            add({ kind: 'news', target: symbol, ok: true, detail: `${res.meta.recordCount} articles (${n.sources.filter((x) => !x.error).map((x) => `${x.id} ${x.count}`).join(', ')})${failedSources.length ? `; failed: ${failedSources.join('; ')}` : ''}` });
+          }
+        } catch (e) {
+          add({ kind: 'news', target: symbol, ok: false, detail: (e as Error).message });
+        }
+      }
+      if (req.fundamentals) {
+        try {
+          const f = await live.fundamentals(symbol, req.fundamentalYears, base);
+          const st = rowsToRecords(f.rows);
+          const res = importFundamentals(st.headers, st.records, { fileName: `${symbol} statements (SEC)`, source: `backend:${f.provider}` });
+          await dropDatasets((d) => d.kind === 'fundamentals' && d.source === `backend:${f.provider}` && d.symbols.length === 1 && d.symbols[0] === symbol);
+          await this.store.putFundamentals(res.statements);
+          await this.store.putDataset({ ...res.meta, notes: f.notes.join(' ') });
+          add({ kind: 'fundamentals', target: symbol, ok: true, detail: `${res.meta.recordCount} statements (CIK ${f.cik})${warn(res)}` });
+          const pr = rowsToRecords([f.profile]);
+          const prof = importAssets(pr.headers, pr.records, { fileName: `${symbol} profile (SEC)`, source: `backend:${f.provider}` });
+          await dropDatasets((d) => d.kind === 'assets' && d.source === `backend:${f.provider}` && d.symbols.length === 1 && d.symbols[0] === symbol);
+          await this.store.putAssets(prof.assets);
+          await this.store.putDataset(prof.meta);
+          add({ kind: 'profile', target: symbol, ok: true, detail: [f.profile.name, f.profile.sector, f.profile.industry].filter(Boolean).join(' · ') });
+        } catch (e) {
+          add({ kind: 'fundamentals', target: symbol, ok: false, detail: (e as Error).message });
+        }
+      }
+    }
+
+    if (req.economic.length) {
+      try {
+        const eco = await live.economic(req.economic, req.economicYears, base);
+        for (const s of eco.series) if (s.error) add({ kind: 'economic', target: s.id, ok: false, detail: `${s.sourceId}: ${s.error}` });
+        if (eco.rows.length) {
+          const { headers, records } = rowsToRecords(eco.rows);
+          const res = importEconomic(headers, records, { fileName: `US economic series (${eco.provider})`, source: `backend:${eco.provider}` });
+          const ids = new Set(res.series.map((x) => x.id));
+          // Replace earlier downloads that this one fully covers.
+          await dropDatasets((d) => d.kind === 'economic' && d.source.startsWith('backend:fred') && d.symbols.every((x) => ids.has(x)));
+          await this.store.putEconomic(res.series);
+          await this.store.putDataset({
+            ...res.meta,
+            notes: eco.vintages ? 'FRED/ALFRED vintages: real release dates and revisions.' : 'FRED CSV: latest values; release dates estimated from typical lags (flagged).',
+          });
+          for (const s of eco.series.filter((x) => !x.error))
+            add({ kind: 'economic', target: s.id, ok: true, detail: `${s.observations} ${eco.vintages ? 'releases incl. revisions' : 'observations, release dates estimated'} (${s.sourceId})` });
+        }
+      } catch (e) {
+        add({ kind: 'economic', target: req.economic.join(', '), ok: false, detail: (e as Error).message });
+      }
+    }
+    await this.reload();
+    logger.info('data', `backend download: ${lines.filter((l) => l.ok).length} ok, ${lines.filter((l) => !l.ok).length} failed`);
+    return lines;
   }
 
   async toggleWatch(symbol: string): Promise<void> {

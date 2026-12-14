@@ -8,6 +8,7 @@ import type { PageContext } from './pages/types';
 import { esc, syntheticBanner } from './components/ui';
 import { formatDate } from './utils/time';
 import { LiveFeed } from './live/live-feed';
+import { APEX_VERSION } from './core/version';
 
 const PAGE_ALIASES: Record<string, string> = {
   TECH: 'technical', TA: 'technical', GP: 'technical', RISK: 'risk', NEWS: 'news', N: 'news', DES: 'predictions', REP: 'predictions', REPORT: 'predictions',
@@ -72,8 +73,8 @@ async function boot(): Promise<void> {
     $<HTMLDataListElement>('cmd-list').innerHTML = app.symbols.map((s) => `<option value="${s}">${esc(app.asset(s)?.name ?? '')}</option>`).join('') + PAGES.map((p) => `<option value="${p.short}">`).join('');
     const active = MODULES.filter((m) => m.status === 'active').length;
     const feed = app.live?.snapshot();
-    const net = feed && feed.state !== 'off' ? `LIVE BACKEND ${esc(feed.baseUrl || 'same origin')}` : 'NO EXTERNAL CONNECTIONS';
-    $('status').innerHTML = `<span>STORAGE ${app.store.kind === 'indexeddb' ? 'IndexedDB (local)' : 'memory (not persisted)'}</span><span>DATASETS ${app.datasets.length}</span><span>ASSETS ${app.symbols.length}</span><span>NEWS ${app.data.news.length}</span><span>ENGINES ${active}/16 ACTIVE</span><span>${net}</span><span class="grow"></span><span>APEX v0.3.0 · research software, not investment advice</span>`;
+    const net = feed && feed.state !== 'off' ? `LIVE BACKEND ${esc(feed.baseUrl || 'same origin')}` : 'LIVE FEED OFF';
+    $('status').innerHTML = `<span>STORAGE ${app.store.kind === 'indexeddb' ? 'IndexedDB (local)' : 'memory (not persisted)'}</span><span>DATASETS ${app.datasets.length}</span><span>ASSETS ${app.symbols.length}</span><span>NEWS ${app.data.news.length}</span><span>ENGINES ${active}/16 ACTIVE</span><span>${net}</span><span class="grow"></span><span>APEX v${APEX_VERSION} · research software, not investment advice</span>`;
     $('banner').innerHTML = app.usesSyntheticData ? syntheticBanner() : '';
     renderLiveBadge();
   }
@@ -108,7 +109,11 @@ async function boot(): Promise<void> {
     renderNav();
     renderChrome();
     $('page-title').innerHTML = `<h1>${esc(page.title)}</h1>${page.modules ? `<span class="mods">${page.modules.map((n) => `M${n}`).join(' · ')}</span>` : ''}`;
-    const el = $('page');
+    // A fresh element per render, so listeners a page attaches to its root never
+    // outlive it (or pile up across re-renders).
+    const old = $('page');
+    const el = old.cloneNode(false) as HTMLElement;
+    old.replaceWith(el);
     try {
       cleanup = page.render(el, ctx);
     } catch (e) {

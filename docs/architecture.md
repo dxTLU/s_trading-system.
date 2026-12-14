@@ -8,7 +8,7 @@ APEX is organised in five layers. Each analytical engine is an independent, pure
 | Intelligence | Analytical engines | `src/engines/*`, `src/analytics/*`, `src/assistant/*` |
 | Coordination | Engine registry, dependency ordering, point-in-time context, caching, event bus | `src/core/` |
 | Data | Import, validation, normalisation, storage, synthetic demo | `src/data/` |
-| Live data (optional) | Backend polling free sources; browser feed client; provisional-bar merge | `server/`, `src/live/` |
+| Backend data (optional) | Backend polling free price sources and fetching news, economic series and filings; browser client; provisional-bar merge | `server/`, `src/live/` |
 | Validation | Tests, look-ahead checks, audit log | `tests/`, `IntelligenceCoordinator`, `src/core/logging.ts` |
 
 ## Data flow
@@ -45,7 +45,9 @@ Yahoo / Stooq / Finnhub ◄─HTTPS─ server/poller.ts (one poll for all client
                              IntelligenceCoordinator.analyse()
 ```
 
-The live overlay is applied to the in-memory snapshot only. Provisional bars are never written to IndexedDB, and history downloaded from the backend goes through the same import pipeline as a file. The wire types live in `src/live/protocol.ts`, which has no imports so that Node can load it directly. Details: [live-data.md](live-data.md).
+Reference data (news, economic series, statements, profiles) is fetched by `server/sources/` and returned as rows in the Data Center's import columns. `ApexApplication.importBackendData()` passes them to the same importers as a file, so validation and point-in-time dating (publication, release and filing dates) apply unchanged.
+
+The live overlay is applied to the in-memory snapshot only. Provisional bars are never written to IndexedDB, and history downloaded from the backend goes through the same import pipeline as a file. The wire types live in `src/live/protocol.ts`, which has no imports so that Node can load it directly. Details: [backend.md](backend.md).
 
 ## The engine contract
 

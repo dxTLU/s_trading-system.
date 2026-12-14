@@ -9,6 +9,9 @@ import { QuotePoller } from '../../server/poller.ts';
 import { loadConfig } from '../../server/config.ts';
 import { SymbolError, type MarketDataProvider } from '../../server/providers/index.ts';
 import { createSimulatedProvider } from '../../server/providers/simulated.ts';
+import { createReferenceSources, type ReferenceSources } from '../../server/sources/index.ts';
+import { UpstreamError } from '../../server/providers/index.ts';
+import type { FetchLike } from '../../server/providers/types.ts';
 import type { HistoryResponse, LiveQuote, ProviderInfo } from '../../src/live/protocol.ts';
 
 const INFO: ProviderInfo = { id: 'yahoo', label: 'Fake', delayed: false, delayNote: '', synthetic: false, requiresKey: false, supportsHistory: true, requestsPerMinute: 600, symbolsPerRequest: 1, terms: '' };
@@ -63,10 +66,11 @@ afterEach(async () => {
   tmp = null;
 });
 
-async function start(provider: MarketDataProvider, env: Record<string, string> = {}): Promise<string> {
+async function start(provider: MarketDataProvider, env: Record<string, string> = {}, sources?: ReferenceSources | ((c: ReturnType<typeof loadConfig>['config']) => ReferenceSources)): Promise<string> {
   const { config } = loadConfig({ APEX_ALLOWED_ORIGINS: 'https://me.github.io', ...env });
   poller = new QuotePoller({ provider, refreshMs: 20_000, maxSymbols: 5, version: 'test' });
-  app = createApexServer({ config, poller });
+  const src = typeof sources === 'function' ? sources(config) : sources;
+  app = createApexServer({ config, poller, ...(src ? { sources: src } : {}) });
   await new Promise<void>((r) => app?.server.listen(0, '127.0.0.1', r));
   poller.start();
   return `http://127.0.0.1:${(app.server.address() as AddressInfo).port}`;
@@ -251,5 +255,85 @@ describe('static files', () => {
     // An encoded slash survives URL parsing and must be caught by the path check.
     expect((await request(base, '/..%2fsecret.txt')).status).toBe(403);
     expect((await request(base, '/missing.js')).status).toBe(404);
+  });
+});
+
+describe('reference data routes', () => {
+  /** Upstream stand-in for Yahoo RSS, FRED and the SEC. */
+  const upstream: FetchLike = async (url) => {
+    const body = url.includes('feeds.finance.yahoo.com')
+      ? '<rss><channel><item><title>Example Corp wins contract</title><link>https://y/1</link><pubDate>Thu, 10 Dec 2026 21:05:00 GMT</pubDate></item></channel></rss>'
+      : url.includes('fredgraph.csv')
+        ? 'observation_date,X\n2025-01-01,4.1\n2025-02-01,4.0'
+        : url.endsWith('company_tickers.json')
+          ? JSON.stringify({ '0': { cik_str: 42, ticker: 'EXM', title: 'Example Corp' } })
+          : url.includes('companyfacts')
+            ? JSON.stringify({ facts: { 'us-gaap': { NetIncomeLoss: { units: { USD: [{ start: '2025-01-01', end: '2025-12-31', val: 5, filed: '2026-02-01', form: '10-K', fy: 2025, fp: 'FY' }] } } } } })
+            : url.includes('submissions')
+              ? JSON.stringify({ name: 'Example Corp', sic: '7372', sicDescription: 'Prepackaged Software' })
+              : null;
+    return { ok: body !== null, status: body === null ? 404 : 200, headers: { get: () => null }, text: async () => body ?? '' };
+  };
+  const withUpstream = (c: ReturnType<typeof loadConfig>['config']) => createReferenceSources(c, { fetch: upstream, secMinGapMs: 0 });
+
+  it('describes the configured sources', async () => {
+    const base = await start(fakeProvider().provider, { APEX_NEWS_SOURCES: 'yahoo,finnhub' }, withUpstream);
+    const r = await getJson(base, '/api/sources');
+    expect(r.status).toBe(200);
+    const body = r.json as unknown as { news: { id: string; enabled: boolean; note: string }[]; fundamentals: { enabled: boolean }; economic: { vintages: boolean; presets: unknown[] } };
+    expect(body.news.map((n) => [n.id, n.enabled])).toEqual([
+      ['yahoo', true],
+      ['google', false],
+      ['finnhub', false],
+    ]);
+    expect(body.news[2]?.note).toMatch(/FINNHUB_API_KEY/);
+    expect(body.fundamentals.enabled).toBe(false);
+    expect(body.economic.vintages).toBe(false);
+    expect(body.economic.presets.length).toBeGreaterThan(10);
+  });
+
+  it('serves news, economic series and filings end to end', async () => {
+    const base = await start(fakeProvider().provider, { APEX_NEWS_SOURCES: 'yahoo', APEX_SEC_USER_AGENT: 'APEX test t@example.com' }, withUpstream);
+    const news = await getJson(base, '/api/news?symbol=exm');
+    expect(news.json).toMatchObject({ symbol: 'EXM', rows: [{ headline: 'Example Corp wins contract', symbols: 'EXM' }] });
+    const eco = await getJson(base, '/api/economic?series=unemployment&years=5');
+    expect(eco.json).toMatchObject({ vintages: false, provider: 'fred-csv', series: [{ id: 'UNEMPLOYMENT', observations: 2 }] });
+    const fund = await getJson(base, '/api/fundamentals?symbol=EXM');
+    expect(fund.json).toMatchObject({ cik: '0000000042', profile: { sector: 'Technology', industry: 'Prepackaged Software' }, rows: [{ fiscal_period: 'FY2025', net_income: '5' }] });
+    expect((await getJson(base, '/api/fundamentals?symbol=ZZZZ')).status).toBe(404);
+  });
+
+  it('validates parameters and explains disabled sources', async () => {
+    const base = await start(fakeProvider().provider, {}, withUpstream);
+    expect((await getJson(base, '/api/economic?series=CPI_YOY,NOPE')).json.error).toMatch(/Unknown series NOPE/);
+    expect((await getJson(base, '/api/economic?years=99')).status).toBe(400);
+    expect((await getJson(base, '/api/news?symbol=bad$')).status).toBe(400);
+    const fund = await getJson(base, '/api/fundamentals?symbol=AAPL');
+    expect(fund.status).toBe(503);
+    expect(fund.json.error).toMatch(/APEX_SEC_USER_AGENT/);
+  });
+
+  it('maps upstream rate limits to 503 and limits each client to 30 data requests a minute', async () => {
+    const failing: ReferenceSources = {
+      secEnabled: true,
+      presetIds: ['CPI_YOY'],
+      describe: () => ({}) as never,
+      news: async () => Promise.reject(new UpstreamError('rate limited', 429)),
+      economic: async () => Promise.reject(new Error('boom')),
+      fundamentals: async () => Promise.reject(new UpstreamError('down', 500)),
+    };
+    const base = await start(fakeProvider().provider, {}, failing);
+    expect((await getJson(base, '/api/news?symbol=AAPL')).status).toBe(503);
+    expect((await getJson(base, '/api/economic')).status).toBe(502);
+    expect((await getJson(base, '/api/fundamentals?symbol=AAPL')).status).toBe(502);
+    const statuses: number[] = [];
+    for (let i = 0; i < 30; i++) statuses.push((await request(base, '/api/news?symbol=AAPL')).status);
+    expect(statuses.filter((s) => s === 429).length).toBe(3);
+  });
+
+  it('answers 501 when the backend has no reference sources', async () => {
+    const base = await start(fakeProvider().provider);
+    expect((await getJson(base, '/api/sources')).status).toBe(501);
+    expect((await getJson(base, '/api/news?symbol=AAPL')).status).toBe(501);
   });
 });
