@@ -237,6 +237,28 @@ reverse proxy (Caddy, nginx, a platform load balancer) in front of a public
 deployment. Behind nginx, event streams already send `X-Accel-Buffering: no`; if
 another proxy buffers them, the browser falls back to polling by itself.
 
+### GitHub Codespaces
+
+The repository has a dev container (`.devcontainer/`), so a codespace starts with
+Node 22 and the dependencies installed.
+
+1. On GitHub: **Code → Codespaces → Create codespace on** the branch you want.
+2. Optional keys: **Settings → Codespaces → Secrets** (your account settings), add
+   `APEX_SEC_USER_AGENT` (e.g. `APEX research you@example.com`), `FRED_API_KEY` and
+   `FINNHUB_API_KEY`, and give them access to this repository. They become
+   environment variables in new codespaces. In a running one, `export` them in the
+   terminal instead.
+3. In the terminal: `npm run build && npm start`. Port 8787 opens in the browser
+   with the app and the backend; leave **Backend URL** empty on the Live page.
+
+For development, run `npm run server` in one terminal and `npm run dev` in another,
+and open port 5173; Vite forwards `/api` to the backend.
+
+Forwarded ports are private (only you, signed in to GitHub) unless you make them
+public. The dev container sets `APEX_ALLOWED_ORIGINS=https://*.app.github.dev` so
+the app on one forwarded port may call the backend on another. A codespace stops
+after 30 idle minutes by default; data stored in the browser stays in your browser.
+
 ### Limits and abuse
 
 The backend spends one shared upstream budget for everyone who can reach it. On a

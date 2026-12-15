@@ -11,8 +11,9 @@ export default defineConfig({
     sourcemap: true,
     target: 'es2022',
   },
-  server: { proxy: apiProxy },
-  preview: { proxy: apiProxy },
+  // Codespaces serves forwarded ports on *.app.github.dev; Vite only answers hosts it knows.
+  server: { proxy: apiProxy, allowedHosts: ['.app.github.dev'] },
+  preview: { proxy: apiProxy, allowedHosts: ['.app.github.dev'] },
   test: {
     environment: 'node',
     include: ['tests/**/*.test.ts'],

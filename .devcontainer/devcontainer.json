@@ -1,0 +1,21 @@
+{
+  "name": "APEX",
+  "image": "mcr.microsoft.com/devcontainers/typescript-node:22",
+  "postCreateCommand": "npm ci",
+  "forwardPorts": [8787, 5173],
+  "portsAttributes": {
+    "8787": { "label": "APEX app + backend", "onAutoForward": "openBrowser" },
+    "5173": { "label": "APEX dev server (Vite)", "onAutoForward": "notify" }
+  },
+  "containerEnv": {
+    "APEX_ALLOWED_ORIGINS": "https://*.app.github.dev"
+  },
+  "customizations": {
+    "codespaces": {
+      "openFiles": ["README.md"]
+    },
+    "vscode": {
+      "extensions": ["vitest.explorer"]
+    }
+  }
+}

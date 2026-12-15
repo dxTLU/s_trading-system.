@@ -61,6 +61,16 @@ Open **Live**, enter symbols and press **Connect** for quotes. Open **Data Sourc
 | US economic series (14) | FRED; with a free key, ALFRED vintages (real release dates and revisions) | `FRED_API_KEY` (optional) |
 | Statements and company profiles | SEC EDGAR (US filers) | `APEX_SEC_USER_AGENT` (a name and contact e-mail, as the SEC requires) | See [docs/backend.md](docs/backend.md) for providers, limits, configuration and deployment.
 
+### GitHub Codespaces
+
+**Code → Codespaces → Create codespace**. The dev container installs Node 22 and the dependencies. Then, in the terminal:
+
+```bash
+npm run build && npm start
+```
+
+Codespaces opens port 8787 in the browser: the app and the backend in one. For filings, set `APEX_SEC_USER_AGENT` first (or as a Codespaces secret). See [docs/backend.md](docs/backend.md#github-codespaces).
+
 ### Import formats (CSV or JSON)
 
 APEX detects the dataset type from its columns. Templates can be downloaded in the Data Center.
